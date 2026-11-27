@@ -456,7 +456,9 @@ export default function AdminPortal({ navRequest, onUserUpdated }: AdminPortalPr
         throw new Error(data.error || `HTTP ${res.status}`);
       }
       const list = Array.isArray(data) ? data : (Array.isArray(data?.users) ? data.users : []);
-      setTeamUsers(list);
+      // Este panel es "Equipo y Accesos" — pacientes (USUARIO_B2C) nunca son
+      // colaboradores y no deben aparecer aquí, aunque /api/users los incluya.
+      setTeamUsers(list.filter((u: TeamUser) => u.role !== 'USUARIO_B2C'));
     } catch (err: any) {
       setTeamUsersError(err.message || 'Error al cargar tu equipo.');
     } finally {
