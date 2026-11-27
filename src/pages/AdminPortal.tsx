@@ -3183,20 +3183,20 @@ export default function AdminPortal({ navRequest, onUserUpdated }: AdminPortalPr
 
             {/* Panel: Profesionales de mi organización */}
             <div className="bg-white rounded-xl border border-slate-100 shadow-xs overflow-hidden">
-              <div className="p-5 border-b border-slate-100 flex items-center justify-between gap-3">
+              <div className="p-5 border-b border-slate-100 flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
                 <div>
                   <h3 className="font-bold text-sm text-slate-900">Profesionales de mi organización</h3>
                   <p className="text-[10.5px] text-slate-400 mt-0.5">Datos sensibles enmascarados por defecto (principio de acceso mínimo).</p>
                 </div>
-                <div className="flex items-center gap-3 shrink-0">
-                  <div className="relative">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative w-full sm:w-56">
                     <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       type="text"
                       value={staffSearchQuery}
                       onChange={(e) => { setStaffSearchQuery(e.target.value); setStaffPage(1); }}
                       placeholder="Buscar por nombre, correo, tarjeta..."
-                      className="text-xs font-semibold rounded-lg pl-8 pr-3 py-1.5 border border-slate-200 text-slate-700 bg-white placeholder:text-slate-400 placeholder:font-normal w-56 focus:ring-2 focus:ring-toast-500 outline-none"
+                      className="text-xs font-semibold rounded-lg pl-8 pr-3 py-1.5 border border-slate-200 text-slate-700 bg-white placeholder:text-slate-400 placeholder:font-normal w-full focus:ring-2 focus:ring-toast-500 outline-none"
                     />
                   </div>
                   {tenantsForFilter.length > 0 && (
@@ -3223,31 +3223,33 @@ export default function AdminPortal({ navRequest, onUserUpdated }: AdminPortalPr
                       <option key={c.id} value={c.id}>{c.name}</option>
                     ))}
                   </select>
-                  <button
-                    onClick={() => { setStaffRecentFirst(v => !v); setStaffPage(1); }}
-                    className={`flex items-center gap-1.5 text-xs font-bold rounded-lg px-3 py-1.5 border cursor-pointer ${
-                      staffRecentFirst
-                        ? 'bg-toast-100 border-toast-300 text-charcoal-900'
-                        : 'border-slate-200 text-slate-600 hover:bg-slate-50'
-                    }`}
-                    title="Ordenar por fecha de alta, el más reciente primero"
-                  >
-                    <Clock className="w-3.5 h-3.5" />
-                    Recientes
-                  </button>
-                  <button
-                    onClick={() => setStaffDataRevealed(v => !v)}
-                    className="flex items-center gap-1.5 text-xs font-bold text-slate-600 border border-slate-200 rounded-lg px-3 py-1.5 hover:bg-slate-50 cursor-pointer"
-                  >
-                    {staffDataRevealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                    {staffDataRevealed ? 'Ocultar datos' : 'Revelar datos'}
-                  </button>
-                  <button
-                    onClick={() => fetchTeamUsers()}
-                    className="text-xs text-slate-400 hover:text-slate-700 font-semibold"
-                  >
-                    Recargar
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      onClick={() => { setStaffRecentFirst(v => !v); setStaffPage(1); }}
+                      className={`flex items-center gap-1.5 text-xs font-bold rounded-lg px-3 py-1.5 border cursor-pointer whitespace-nowrap ${
+                        staffRecentFirst
+                          ? 'bg-toast-100 border-toast-300 text-charcoal-900'
+                          : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                      }`}
+                      title="Ordenar por fecha de alta, el más reciente primero"
+                    >
+                      <Clock className="w-3.5 h-3.5" />
+                      Recientes
+                    </button>
+                    <button
+                      onClick={() => setStaffDataRevealed(v => !v)}
+                      className="flex items-center gap-1.5 text-xs font-bold text-slate-600 border border-slate-200 rounded-lg px-3 py-1.5 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+                    >
+                      {staffDataRevealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      {staffDataRevealed ? 'Ocultar datos' : 'Revelar datos'}
+                    </button>
+                    <button
+                      onClick={() => fetchTeamUsers()}
+                      className="text-xs text-slate-400 hover:text-slate-700 font-semibold whitespace-nowrap px-1"
+                    >
+                      Recargar
+                    </button>
+                  </div>
                 </div>
               </div>
               <div className="overflow-x-auto">
