@@ -1257,10 +1257,10 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs sm:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4 backdrop-blur-xs sm:p-6"
       onClick={(e) => { if (e.target === e.currentTarget && !submitting) handleClose(); }}
     >
-      <div className="relative flex max-h-[92vh] w-full max-w-3xl flex-col rounded-2xl border border-slate-200 bg-white shadow-xl">
+      <div className="relative my-auto flex max-h-[92vh] w-full max-w-3xl flex-col rounded-2xl border border-slate-200 bg-white shadow-xl">
         <div className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-100 px-6 py-4">
           <div>
             <h2 className="text-lg font-bold tracking-tight text-charcoal-900">
@@ -1301,7 +1301,7 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
         </div>
 
         <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
-          <div className="min-h-[380px] flex-1 overflow-y-auto px-6 py-5">
+          <div className="flex-1 overflow-y-auto px-6 py-5">
 
             {/* ── Pestaña: Datos personales ───────────────────────────────── */}
             {activeTab === 'personal' && (
