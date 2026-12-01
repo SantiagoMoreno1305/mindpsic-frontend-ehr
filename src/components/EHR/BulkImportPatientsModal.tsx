@@ -1312,10 +1312,10 @@ export default function BulkImportPatientsModal({ isOpen, onClose, onImported }:
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs sm:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4 backdrop-blur-xs sm:p-6"
       onClick={(e) => { if (e.target === e.currentTarget && !submitting) handleClose(); }}
     >
-      <div className="relative flex max-h-[90vh] w-full max-w-2xl flex-col rounded-2xl border border-slate-200 bg-white shadow-xl">
+      <div className="relative my-auto flex max-h-[90vh] w-full max-w-2xl flex-col rounded-2xl border border-slate-200 bg-white shadow-xl">
         <div className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-100 px-6 py-4">
           <div>
             <h2 className="text-lg font-bold tracking-tight text-charcoal-900">Cargar pacientes masivamente</h2>

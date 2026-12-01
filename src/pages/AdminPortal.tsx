@@ -3978,10 +3978,10 @@ export default function AdminPortal({ navRequest, onUserUpdated }: AdminPortalPr
             bajabas un poco. */}
         {showCompanyModal && (
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+            className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4"
             onClick={(e) => { if (e.target === e.currentTarget && !savingCompany) setShowCompanyModal(false); }}
           >
-            <div className="w-full max-w-lg max-h-[90vh] bg-white rounded-2xl shadow-xl flex flex-col overflow-hidden">
+            <div className="my-auto w-full max-w-lg max-h-[90vh] bg-white rounded-2xl shadow-xl flex flex-col overflow-hidden">
               <div className="flex items-center justify-between px-6 pt-6 pb-4 border-b border-slate-100 shrink-0">
                 <h3 className="text-base font-black text-slate-900">
                   {editingCompanyId ? 'Editar convenio/cliente' : 'Nuevo convenio/cliente'}
