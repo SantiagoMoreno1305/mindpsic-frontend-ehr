@@ -139,6 +139,9 @@ export function invalidatePatientsListCache(): void {
 
 export default function PacientesPanel({ token, onSelectPatient, userRole, userId }: PacientesPanelProps) {
   const canBulkImport = userRole === 'CEO' || userRole === 'DIRECTIVO';
+  // Agendar desde el menú de un paciente puntual — mismo criterio que
+  // "Cargar masivo": es una acción administrativa, no clínica.
+  const canScheduleForPatient = userRole === 'CEO' || userRole === 'DIRECTIVO';
   // Cambiar (o incluso ver la lista completa de) el estado del paciente es
   // una decisión administrativa/de seguimiento comercial — un especialista
   // clínico ve su estado ACTUAL como referencia, de solo lectura, pero no
@@ -265,7 +268,7 @@ export default function PacientesPanel({ token, onSelectPatient, userRole, userI
   // final. Se ancla con `top` (debajo del botón) o `bottom` (encima del
   // botón, para las últimas filas donde no cabe hacia abajo) según el
   // espacio disponible en el viewport al momento de abrirlo.
-  const ACTION_MENU_HEIGHT = canHardDelete ? 308 : 264; // ≈44px c/u (7 ítems si es CEO) — usado para decidir si abre hacia arriba
+  const ACTION_MENU_HEIGHT = (canHardDelete ? 308 : 264) + (canScheduleForPatient ? 44 : 0); // ≈44px c/u — usado para decidir si abre hacia arriba
   const [actionMenu, setActionMenu] = useState<{ patientId: string; top?: number; bottom?: number; right: number } | null>(null);
   // Menú de Estado — reemplaza el <select> nativo (decisión 2026-10-27: el
   // estilo del select nativo "parece de principios de los 2000" y no se puede
@@ -546,6 +549,11 @@ export default function PacientesPanel({ token, onSelectPatient, userRole, userI
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const rangeStart = total === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
   const rangeEnd = Math.min(page * PAGE_SIZE, total);
+
+  function openScheduleFor(patient: BackendPatient) {
+    setScheduleForPatient(patient);
+    setScheduleOpen(true);
+  }
 
   function openScheduleGeneral() {
     setScheduleForPatient(null);
@@ -895,6 +903,15 @@ export default function PacientesPanel({ token, onSelectPatient, userRole, userI
                             ...(actionMenu.top !== undefined ? { top: actionMenu.top } : { bottom: actionMenu.bottom }),
                           }}
                         >
+                          {canScheduleForPatient && (
+                            <button
+                              onClick={(e) => { e.stopPropagation(); setActionMenu(null); openScheduleFor(p); }}
+                              className="flex w-full items-center gap-2 whitespace-nowrap px-3 py-2 text-sm text-charcoal-900 transition-colors hover:bg-slate-50 cursor-pointer"
+                            >
+                              <CalendarPlus className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                              Agendar cita
+                            </button>
+                          )}
                           <button
                             onClick={(e) => { e.stopPropagation(); setActionMenu(null); openEditFor(p); }}
                             className="flex w-full items-center gap-2 whitespace-nowrap px-3 py-2 text-sm text-charcoal-900 transition-colors hover:bg-slate-50 cursor-pointer"

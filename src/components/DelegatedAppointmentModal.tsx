@@ -1494,8 +1494,8 @@ export default function DelegatedAppointmentModal({
             Cargando especialistas y pacientes del tenant…
           </div>
         ) : (
-          <div className="grid min-h-0 grid-cols-1 lg:grid-cols-[minmax(350px,35%)_minmax(0,1fr)] overflow-y-auto lg:overflow-hidden flex-1">
-            <form id="delegated-appointment-form" onSubmit={handleSubmit} className="p-6 space-y-4 text-left lg:overflow-y-auto">
+          <div className="grid min-h-0 grid-cols-1 md:grid-cols-[minmax(350px,35%)_minmax(0,1fr)] overflow-y-auto md:overflow-hidden flex-1">
+            <form id="delegated-appointment-form" onSubmit={handleSubmit} className="p-6 space-y-4 text-left md:overflow-y-auto">
               {/* ── Selector de Paciente ──────────────────────────────────── */}
               <div>
                 <div className="flex justify-between items-end mb-1">
@@ -2072,7 +2072,7 @@ export default function DelegatedAppointmentModal({
             </form>
 
             {/* ── Disponibilidad del psicólogo + Ficha del paciente ─────────── */}
-            <div className="min-w-0 border-l border-slate-200 bg-white px-5 py-4 lg:overflow-y-auto">
+            <div className="min-w-0 border-l border-slate-200 bg-white px-5 py-4 md:overflow-y-auto">
               <div className="mb-3 flex gap-2 border-b border-slate-200">
                 <button type="button" onClick={() => setAvailabilityTab('availability')} className={`px-3 pb-2 text-sm font-semibold ${availabilityTab === 'availability' ? 'border-b-2 border-indigo-700 text-indigo-700' : 'text-slate-500'}`}>Disponibilidad</button>
                 <button type="button" onClick={() => setAvailabilityTab('history')} className={`px-3 pb-2 text-sm font-semibold ${availabilityTab === 'history' ? 'border-b-2 border-indigo-700 text-indigo-700' : 'text-slate-500'}`}>Historial del paciente</button>
