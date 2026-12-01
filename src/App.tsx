@@ -21,15 +21,40 @@ import AdminPortal from './pages/AdminPortal';
 import ForcePasswordChange from './pages/ForcePasswordChange';
 import Navbar from './components/Navbar';
 import DrMindChat from './components/DrMindChat';
-import { Bot, ShieldAlert, AlertTriangle } from 'lucide-react';
+import { Bot, ShieldAlert, AlertTriangle, X } from 'lucide-react';
 import { FORBIDDEN_ACCESS_EVENT, NEW_APPOINTMENT_EVENT, getApiBase } from './lib/apiClient';
 import { playNotificationChime } from './lib/notificationSound';
-import { Toaster, toast } from 'react-hot-toast';
+import { Toaster, toast, type Toast } from 'react-hot-toast';
 import { invalidateCompaniesCache } from './hooks/useCompanies';
 import { invalidateSelectoresCache } from './components/DelegatedAppointmentModal';
 import { invalidatePatientsListCache } from './components/EHR/PacientesPanel';
 import { invalidatePendingDocsCache } from './components/EHR/PendingDocumentationTab';
 import { invalidateExpedientesCache } from './components/EHR/ClinicalRecordsList';
+
+// Toast de alerta clínica crítica (riesgo suicida en una evaluación, o una
+// atención de crisis de línea24x7 que no atendiste vos) — dura 15s a
+// propósito, mucho más que un toast normal, así que necesita su propia X
+// para cerrarlo antes si ya lo viste. Las demás llamadas a toast() del
+// sistema (confirmaciones de guardar, errores de validación) se quedan con
+// el estilo por defecto: su duración corta ya las hace descartables solas.
+function toastAlertaCritica(mensaje: string) {
+  toast.error(
+    (t: Toast) => (
+      <div className="flex items-start gap-2">
+        <span className="flex-1">{mensaje}</span>
+        <button
+          type="button"
+          onClick={() => toast.dismiss(t.id)}
+          aria-label="Cerrar alerta"
+          className="shrink-0 rounded p-0.5 text-current opacity-70 transition-opacity hover:opacity-100 cursor-pointer"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    ),
+    { duration: 15000, position: 'top-right', icon: '⚠️' }
+  );
+}
 
 // Restaura la sesión guardada de forma SÍNCRONA, en la inicialización del
 // estado — no dentro de un useEffect. Si currentUser arrancara en null y se
@@ -322,14 +347,14 @@ export default function App() {
             window.dispatchEvent(new CustomEvent(NEW_APPOINTMENT_EVENT));
           }
           if (notif.type === 'ASSESSMENT_CRITICAL_ALERT') {
-            toast.error(notif.message, { duration: 15000, position: 'top-right', icon: '⚠️' });
+            toastAlertaCritica(notif.message);
           }
           // Igual criterio que la alerta de evaluación: tu paciente tuvo una
           // atención de crisis por línea24x7 con riesgo alto y no fuiste vos
           // quien lo atendió -- es una urgencia clínica que no debería
           // esperar a que abras la campana por otro motivo.
           if (notif.type === 'CRISIS_ENCOUNTER_CRITICAL' || notif.type === 'CRISIS_ENCOUNTER_FOLLOWUP') {
-            toast.error(notif.message, { duration: 15000, position: 'top-right', icon: '⚠️' });
+            toastAlertaCritica(notif.message);
           }
         });
       } catch {
