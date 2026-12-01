@@ -1267,7 +1267,7 @@ function FamilyContextAddendumForm({ onSubmit, onCancel, saving }: {
           ))}
         </ul>
       )}
-      <div className="mb-3 grid grid-cols-3 gap-2">
+      <div className="mb-3 grid grid-cols-1 sm:grid-cols-3 gap-2">
         <input value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Nombre"
           className="rounded-lg border border-slate-200 p-2 text-xs outline-none focus:border-toast-400" />
         <input value={relationship} onChange={(e) => setRelationship(e.target.value)} placeholder="Parentesco"
