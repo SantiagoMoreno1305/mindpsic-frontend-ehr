@@ -1096,10 +1096,10 @@ export default function ResearchProjectsPanel({ canManage }: { canManage: boolea
 
       {codeModalFor && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4 backdrop-blur-xs"
           onClick={(e) => { if (e.target === e.currentTarget && !codeSubmitting) setCodeModalFor(null); }}
         >
-          <div className="flex max-h-[85vh] w-full max-w-md flex-col rounded-2xl border border-slate-200 bg-white shadow-xl">
+          <div className="my-auto flex max-h-[85vh] w-full max-w-md flex-col rounded-2xl border border-slate-200 bg-white shadow-xl">
             <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-5 py-4">
               <div>
                 <h2 className="text-sm font-bold text-slate-900">Crear código de acceso</h2>
@@ -1228,7 +1228,7 @@ export default function ResearchProjectsPanel({ canManage }: { canManage: boolea
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs"
           onClick={(e) => { if (e.target === e.currentTarget && !savingGuion) setGuionModalFor(null); }}
         >
-          <div className="flex max-h-[85vh] w-full max-w-xl flex-col rounded-2xl border border-slate-200 bg-white shadow-xl">
+          <div className="my-auto flex max-h-[85vh] w-full max-w-xl flex-col rounded-2xl border border-slate-200 bg-white shadow-xl">
             <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-5 py-4">
               <div>
                 <h2 className="text-sm font-bold text-slate-900">Guion del taller</h2>

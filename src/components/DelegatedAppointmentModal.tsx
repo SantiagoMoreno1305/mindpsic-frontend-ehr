@@ -1471,10 +1471,10 @@ export default function DelegatedAppointmentModal({
 
   return (
     <div
-      className="fixed inset-0 bg-slate-950/40 z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 bg-slate-950/40 z-50 flex items-center justify-center overflow-y-auto p-4"
       onClick={(e) => { if (e.target === e.currentTarget && !isSubmitting) resetAndClose(); }}
     >
-      <div className="bg-white rounded-2xl w-full max-w-[1500px] shadow-2xl flex flex-col max-h-[96vh] overflow-hidden">
+      <div className="my-auto bg-white rounded-2xl w-full max-w-[1500px] shadow-2xl flex flex-col max-h-[96vh] overflow-hidden">
         {/* Header */}
         <div className="px-6 py-2.5 border-b border-slate-200 bg-white flex justify-between items-center rounded-t-2xl shrink-0">
           <h3 className="text-2xl font-bold text-slate-900">

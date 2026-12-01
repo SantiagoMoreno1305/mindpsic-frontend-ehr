@@ -1267,7 +1267,7 @@ function FamilyContextAddendumForm({ onSubmit, onCancel, saving }: {
           ))}
         </ul>
       )}
-      <div className="mb-3 grid grid-cols-3 gap-2">
+      <div className="mb-3 grid grid-cols-1 sm:grid-cols-3 gap-2">
         <input value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Nombre"
           className="rounded-lg border border-slate-200 p-2 text-xs outline-none focus:border-toast-400" />
         <input value={relationship} onChange={(e) => setRelationship(e.target.value)} placeholder="Parentesco"
@@ -1499,10 +1499,10 @@ function SociodemographicHistoryModal({ patientId, onClose }: { patientId: strin
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
-      <div className="flex max-h-[80vh] w-full max-w-lg flex-col rounded-2xl border border-slate-200 bg-white shadow-xl">
+      <div className="my-auto flex max-h-[80vh] w-full max-w-lg flex-col rounded-2xl border border-slate-200 bg-white shadow-xl">
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
           <h2 className="text-base font-bold text-slate-900">Historial de correcciones</h2>
           <button onClick={onClose} className="rounded-lg p-1 text-slate-400 transition-colors hover:bg-slate-50 hover:text-slate-900 cursor-pointer">
@@ -1912,10 +1912,10 @@ function EditContactModal({ patient, onClose, onSave }: {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4"
       onClick={(e) => { if (e.target === e.currentTarget && !saving) onClose(); }}
     >
-      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+      <div className="my-auto flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
           <div>
             <h3 className="text-sm font-bold text-slate-900">Editar datos actuales del paciente</h3>

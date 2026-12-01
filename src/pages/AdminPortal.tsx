@@ -2471,7 +2471,7 @@ export default function AdminPortal({ navRequest, onUserUpdated }: AdminPortalPr
                 />
               </div>
 
-              <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
                 {/* Selector 1: Convenio */}
                 <div className="space-y-1 text-left">
                   <label className="block text-[10px] uppercase font-extrabold text-slate-500">Aseguradora / Convenio</label>
@@ -3875,7 +3875,7 @@ export default function AdminPortal({ navRequest, onUserUpdated }: AdminPortalPr
               </button>
             </div>
 
-            <div className="bg-white rounded-xl border border-slate-100 shadow-xs overflow-hidden">
+            <div className="bg-white rounded-xl border border-slate-100 shadow-xs overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-100 text-slate-400 font-bold uppercase text-[10px]">
@@ -3978,10 +3978,10 @@ export default function AdminPortal({ navRequest, onUserUpdated }: AdminPortalPr
             bajabas un poco. */}
         {showCompanyModal && (
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+            className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4"
             onClick={(e) => { if (e.target === e.currentTarget && !savingCompany) setShowCompanyModal(false); }}
           >
-            <div className="w-full max-w-lg max-h-[90vh] bg-white rounded-2xl shadow-xl flex flex-col overflow-hidden">
+            <div className="my-auto w-full max-w-lg max-h-[90vh] bg-white rounded-2xl shadow-xl flex flex-col overflow-hidden">
               <div className="flex items-center justify-between px-6 pt-6 pb-4 border-b border-slate-100 shrink-0">
                 <h3 className="text-base font-black text-slate-900">
                   {editingCompanyId ? 'Editar convenio/cliente' : 'Nuevo convenio/cliente'}
@@ -4716,7 +4716,7 @@ export default function AdminPortal({ navRequest, onUserUpdated }: AdminPortalPr
                       Ningún paciente pendiente — todos los atendidos en este periodo ya tienen diagnóstico RIPS.
                     </div>
                   ) : (
-                    <div className="border border-slate-200 rounded-lg overflow-hidden">
+                    <div className="border border-slate-200 rounded-lg overflow-x-auto">
                       <table className="w-full text-left text-xs">
                         <thead>
                           <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase text-[9px] font-mono tracking-widest">
