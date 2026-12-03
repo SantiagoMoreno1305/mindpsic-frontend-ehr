@@ -9,6 +9,7 @@
  */
 
 import VideollamadaVercel from '../components/VideollamadaVercel';
+import InviteToVideoSessionButton from '../components/InviteToVideoSessionButton';
 import ClinicalPatientChart from '../components/EHR/ClinicalPatientChart';
 import MiPerfilPage from '../components/MiPerfilPage';
 import ClinicalRecordsPanel from '../components/EHR/ClinicalRecordsPanel';
@@ -1053,10 +1054,9 @@ export default function PsychologistPortal({
                 Cerrar sala
               </button>
             )}
+            <InviteToVideoSessionButton appointmentId={activeVideoCall?.id} />
             <VideollamadaVercel
-              pacienteId={activeVideoCall?.patientId}
-              salaId={activeVideoCall?.id}
-              tokenSesion={localStorage.getItem('mind_token') || ''}
+              appointmentId={activeVideoCall?.id}
               emailUsuario={currentUser?.email}
             />
           </div>
