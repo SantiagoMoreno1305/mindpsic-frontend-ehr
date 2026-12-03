@@ -254,6 +254,7 @@ const ETIQUETA_AREA: Record<string, string> = {
   ansiedad: 'Ansiedad',
   transdiagnostico: 'Transdiagnóstico',
   estres: 'Estrés',
+  estres_laboral: 'Estrés laboral',
   resiliencia: 'Resiliencia',
   bienestar: 'Bienestar',
   calidad_de_vida: 'Calidad de vida',
