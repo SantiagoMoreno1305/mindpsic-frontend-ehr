@@ -43,3 +43,7 @@ Contexto_md/
 test-results/
 playwright-report/
 blob-report/
+
+# Herramientas locales (caché/config de máquina, no del proyecto)
+.impeccable/
+.agents/
