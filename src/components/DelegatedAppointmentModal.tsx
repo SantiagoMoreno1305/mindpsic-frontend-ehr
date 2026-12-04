@@ -166,25 +166,6 @@ function onlyLetters(value: string): string {
   return value.replace(/[^a-zA-ZÁÉÍÓÚÜÑáéíóúüñ\s-]/g, '');
 }
 
-function resizeSlotDates(current: string[], targetCount: number): string[] {
-  const safeTarget = Math.max(1, targetCount);
-  if (safeTarget <= current.length) return current.slice(0, safeTarget);
-  const next = [...current];
-  while (next.length < safeTarget) {
-    next.push('');
-  }
-  return next;
-}
-
-// Mismo día/hora, una semana después — para autocompletar las sesiones
-// restantes de un bloque (ver fillSlotFromAvailability más abajo).
-function addWeekToDateTimeLocal(dateTimeLocal: string): string {
-  const d = new Date(dateTimeLocal);
-  d.setDate(d.getDate() + 7);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Caché de los catálogos que alimentan los selectores del modal.
 //
@@ -371,7 +352,15 @@ export default function DelegatedAppointmentModal({
   // ── Sesiones autorizadas (numérico libre + toggle "sesiones libres") ───
   // Solo se usan para AUTORIZAR el cupo inicial al crear un paciente nuevo
   // ── Agendamiento múltiple: una fecha/hora por sesión a crear ahora ─────
-  const [slotDates, setSlotDates] = useState<string[]>(['']);
+  // `slotDates` solo guarda sesiones YA asignadas a un horario (sin huecos
+  // vacíos) — crece de a una por cada clic en el calendario. `slotsToAdd` es
+  // la cuenta regresiva de "Citas a programar": arranca en el cupo sugerido
+  // y se descuenta en 1 cada vez que se asigna una sesión, en vez de
+  // prellenar el arreglo con placeholders sin agendar (decisión 2026-12-04,
+  // pedido de Oscar: la lista de "Horarios elegidos" solo debe mostrar lo
+  // que el usuario de verdad eligió en el calendario).
+  const [slotDates, setSlotDates] = useState<string[]>([]);
+  const [slotsToAdd, setSlotsToAdd] = useState(1);
   const [activeSlotIndex, setActiveSlotIndex] = useState<number | null>(null);
   const [editingSlotIndex, setEditingSlotIndex] = useState<number | null>(null);
   const [editingSlotDateTime, setEditingSlotDateTime] = useState('');
@@ -382,44 +371,31 @@ export default function DelegatedAppointmentModal({
   // "Reprogramada") o si guardó sin tocar la fecha (no hay nada que reprogramar).
   const originalDateTimeRef = useRef<string>('');
 
-  // Cada clic en el calendario asigna exactamente un horario. Las sesiones
-  // restantes siguen vacías para poder elegirlas en cualquier día visible.
+  // Cada clic en el calendario agrega exactamente una sesión nueva a la
+  // lista (ya no prellena un arreglo de tamaño fijo con huecos vacíos) y
+  // descuenta 1 de "Citas a programar".
   const fillSlotFromAvailability = (dateTimeLocal: string) => {
-    if (slotConflicts(dateTimeLocal, [...psychologistBusyTimes, ...slotDates.filter(Boolean)])) {
-      toast.error('Ese horario se cruza con otra cita o sesión elegida.');
-      return;
-    }
-    const firstEmptyIndex = slotDates.findIndex((slot) => !slot);
-    if (firstEmptyIndex === -1) {
+    if (slotsToAdd <= 0) {
       toast('Todas las sesiones ya tienen fecha asignada.');
       return;
     }
-    setSlotDates((prev) => {
-      const idx = prev.findIndex((s) => !s);
-      if (idx === -1) return prev;
-      const next = [...prev];
-      next[idx] = dateTimeLocal;
-      // Autocompleta semanalmente las sesiones restantes (mismo día/hora, una
-      // semana después de la anterior) — si una semana choca con otra cita,
-      // se detiene ahí y deja esa sesión en adelante sin fecha, para que el
-      // usuario las elija manualmente en el calendario (ver "Horarios elegidos").
-      let cursor = dateTimeLocal;
-      for (let i = idx + 1; i < next.length; i++) {
-        if (next[i]) continue;
-        cursor = addWeekToDateTimeLocal(cursor);
-        const occupied = [...psychologistBusyTimes, ...next.filter((s, j) => j !== i && s)];
-        if (slotConflicts(cursor, occupied)) break;
-        next[i] = cursor;
-      }
-      return next;
-    });
-    setActiveSlotIndex(firstEmptyIndex);
+    if (slotConflicts(dateTimeLocal, [...psychologistBusyTimes, ...slotDates])) {
+      toast.error('Ese horario se cruza con otra cita o sesión elegida.');
+      return;
+    }
+    setSlotDates((prev) => [...prev, dateTimeLocal]);
+    setSlotsToAdd((prev) => Math.max(0, prev - 1));
+    setActiveSlotIndex(slotDates.length);
   };
 
-  // Clic en una sesión ya resaltada como pendiente en el grid → la limpia,
-  // para corregir un día mal seleccionado sin tener que borrar el campo a mano.
+  // Clic en una sesión ya resaltada como pendiente en el grid → la quita de
+  // la lista (no la deja como hueco vacío) y devuelve el cupo a
+  // "Citas a programar" para volver a elegirla en cualquier día visible.
   const clearSlotFromAvailability = (dateTimeLocal: string) => {
-    setSlotDates((prev) => prev.map((s) => (s === dateTimeLocal ? '' : s)));
+    const index = slotDates.indexOf(dateTimeLocal);
+    if (index === -1) return;
+    setSlotDates((prev) => prev.filter((_, i) => i !== index));
+    setSlotsToAdd((prev) => prev + 1);
     if (activeSlotIndex !== null && slotDates[activeSlotIndex] === dateTimeLocal) setActiveSlotIndex(null);
     if (editingSlotIndex !== null && slotDates[editingSlotIndex] === dateTimeLocal) closeSlotEdit();
   };
@@ -831,7 +807,8 @@ export default function DelegatedAppointmentModal({
           lastAutoSizedPatientId.current = data.patient.id;
           const remaining = data.sessionsRemaining;
           const suggested = remaining === null || remaining <= 0 ? 1 : remaining;
-          setSlotDates((prev) => resizeSlotDates(prev, suggested));
+          setSlotDates([]);
+          setSlotsToAdd(suggested);
 
           const fallbackCompanyId = companies.find((c) => c.name === data.patient.companyName)?.id || '';
           setAuthCompanyId(data.activeAuthorization?.companyId || fallbackCompanyId);
@@ -1168,17 +1145,16 @@ export default function DelegatedAppointmentModal({
       const data: ScheduleSummary = await summaryRes.json();
       setScheduleSummary(data);
       setForm((prev) => ({ ...prev, corporateClient: data.patient.companyName || prev.corporateClient }));
-      // Amplía slotDates para cubrir el cupo TOTAL ya disponible (no solo lo
-      // recién autorizado en esta pasada) sin perder las fechas que el
-      // administrativo ya había llenado antes de autorizar — así se puede
-      // autorizar de a poco (p. ej. 1 y luego 1 más) sin perder el avance.
-      setSlotDates((prev) => {
-        const filledCount = prev.filter(Boolean).length;
-        const target = data.sessionsRemaining === null
-          ? Math.max(filledCount, 1)
-          : Math.max(data.sessionsRemaining, filledCount, 1);
-        return resizeSlotDates(prev, target);
-      });
+      // Ajusta "Citas a programar" para cubrir el cupo TOTAL ya disponible
+      // (no solo lo recién autorizado en esta pasada) sin perder las fechas
+      // que el administrativo ya había asignado antes de autorizar — así se
+      // puede autorizar de a poco (p. ej. 1 y luego 1 más) sin perder el
+      // avance.
+      const filledCount = slotDates.length;
+      const target = data.sessionsRemaining === null
+        ? Math.max(filledCount, 1)
+        : Math.max(data.sessionsRemaining, filledCount, 1);
+      setSlotsToAdd(Math.max(0, target - filledCount));
     }
 
     setAuthSessionsInput('');
@@ -1978,9 +1954,9 @@ export default function DelegatedAppointmentModal({
                   <div className="flex items-center justify-between gap-2">
                     <label className="text-xs font-semibold text-slate-900">Citas a programar</label>
                     <div className="flex items-center rounded-lg border border-slate-200">
-                      <button type="button" aria-label="Reducir citas" disabled={slotDates.length <= 1} onClick={() => setSlotDates((prev) => resizeSlotDates(prev, prev.length - 1))} className="px-3 py-1.5 font-bold text-indigo-700 disabled:text-slate-300">−</button>
-                      <span className="min-w-8 text-center text-xs font-semibold">{slotDates.length}</span>
-                      <button type="button" aria-label="Aumentar citas" disabled={hasUsableBatch && !isUnlimitedAuth && slotDates.length >= remainingSessions} onClick={() => setSlotDates((prev) => resizeSlotDates(prev, prev.length + 1))} className="px-3 py-1.5 font-bold text-indigo-700 disabled:text-slate-300">+</button>
+                      <button type="button" aria-label="Reducir citas" disabled={slotsToAdd + slotDates.length <= 1} onClick={() => setSlotsToAdd((prev) => Math.max(0, prev - 1))} className="px-3 py-1.5 font-bold text-indigo-700 disabled:text-slate-300">−</button>
+                      <span className="min-w-8 text-center text-xs font-semibold">{slotsToAdd}</span>
+                      <button type="button" aria-label="Aumentar citas" disabled={hasUsableBatch && !isUnlimitedAuth && slotsToAdd + slotDates.length >= remainingSessions} onClick={() => setSlotsToAdd((prev) => prev + 1)} className="px-3 py-1.5 font-bold text-indigo-700 disabled:text-slate-300">+</button>
                     </div>
                   </div>
                 </div>
