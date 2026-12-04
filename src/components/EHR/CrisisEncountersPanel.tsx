@@ -13,10 +13,16 @@ import { getApiBase } from '../../lib/apiClient';
  *     como visto, el aviso se queda arriba de la ficha, en cualquier pestaña.
  *   - Quien atendió: además ve su nota completa (Datos/Análisis/Plan), que el
  *     tratante nunca recibe.
+ *
+ * Desde 2026-12-03 también llegan aquí las SEÑALES de la app móvil
+ * (source = 'APP_SIGNAL'): la app detectó por palabras clave una posible señal
+ * de riesgo en el chat, la llamada con la Dra. Mind o la actividad Llaves.
+ * Nadie atendió, no hay nota completa y nunca trae lo que dijo el paciente.
  */
 
 interface CrisisEncounter {
   id: string;
+  source?: 'LINEA247' | 'APP_SIGNAL';
   attendedByName: string | null;
   status: 'OPEN' | 'CLOSED' | 'AUTO_CLOSED';
   riskLevel: 'bajo' | 'medio' | 'alto' | null;
@@ -51,11 +57,20 @@ function RiskBadge({ level }: { level: CrisisEncounter['riskLevel'] }) {
   );
 }
 
+const esSenalDeApp = (e: CrisisEncounter) => e.source === 'APP_SIGNAL';
+
 function EncounterBody({ e }: { e: CrisisEncounter }) {
+  const senal = esSenalDeApp(e);
   return (
     <div className="space-y-2 text-left">
       <div className="flex flex-wrap items-center gap-2">
-        <RiskBadge level={e.riskLevel} />
+        {senal ? (
+          <span className="rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-white">
+            Señal detectada por la app
+          </span>
+        ) : (
+          <RiskBadge level={e.riskLevel} />
+        )}
         {e.requiresFollowUp && (
           <span className="rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-red-700">
             Requiere seguimiento pronto
@@ -76,7 +91,10 @@ function EncounterBody({ e }: { e: CrisisEncounter }) {
         {e.summary || 'El profesional que atendió aún no escribió el resumen.'}
       </p>
       <p className="text-xs text-slate-500">
-        {formatWhen(e.startedAt)} · Atendió: {e.viewerRole === 'ATTENDEE' ? 'tú' : e.attendedByName || 'otro profesional'}
+        {formatWhen(e.startedAt)} ·{' '}
+        {senal
+          ? 'Sin atención de un profesional'
+          : <>Atendió: {e.viewerRole === 'ATTENDEE' ? 'tú' : e.attendedByName || 'otro profesional'}</>}
       </p>
     </div>
   );
@@ -172,10 +190,16 @@ export default function CrisisEncountersPanel({ patientId }: { patientId: string
             <AlertTriangle className={`mt-0.5 h-5 w-5 shrink-0 ${e.riskLevel === 'alto' ? 'text-red-600' : 'text-amber-600'}`} />
             <div className="flex-1 space-y-2 text-left">
               <h3 className="text-sm font-black uppercase tracking-wide text-slate-900">
-                Este paciente tuvo una atención de crisis por línea 24/7
+                {esSenalDeApp(e)
+                  ? 'Este paciente mostró una señal de riesgo en la app'
+                  : 'Este paciente tuvo una atención de crisis por línea 24/7'}
               </h3>
               <EncounterBody e={e} />
-              <p className="text-[11px] text-slate-500">Resumen de solo lectura — la nota completa la conserva quien atendió.</p>
+              <p className="text-[11px] text-slate-500">
+                {esSenalDeApp(e)
+                  ? 'Aviso automático por palabras clave: puede ser un falso positivo. Comunícate con el paciente para saber cómo está.'
+                  : 'Resumen de solo lectura — la nota completa la conserva quien atendió.'}
+              </p>
               <button
                 type="button"
                 onClick={() => acknowledge(e.id)}
@@ -197,7 +221,7 @@ export default function CrisisEncountersPanel({ patientId }: { patientId: string
             onClick={() => setShowPast((v) => !v)}
             className="flex w-full items-center justify-between px-4 py-2.5 text-left text-xs font-bold uppercase tracking-wide text-slate-600"
           >
-            <span>Atenciones de crisis por línea 24/7 ({rest.length})</span>
+            <span>Atenciones y señales de crisis ({rest.length})</span>
             <ChevronDown className={`h-4 w-4 transition-transform ${showPast ? 'rotate-180' : ''}`} />
           </button>
           {showPast && (
