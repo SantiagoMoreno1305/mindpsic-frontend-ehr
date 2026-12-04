@@ -144,9 +144,13 @@ const INITIAL_CONTACT_STATUS_OPTIONS = [
 ] as const;
 
 // En modo edición se puede corregir a cualquier estado del ciclo de vida,
-// incluidos los que no tiene sentido elegir al crear (activo/alta/pausa
-// porque son posteriores, finalizado porque es automático).
-const ALL_STATUS_OPTIONS = Object.keys(PATIENT_STATUS_LABELS);
+// incluidos los que no tiene sentido elegir al crear (activo/pausa porque
+// son posteriores, finalizado porque es automático). "alta" se excluye a
+// propósito (decisión 2026-12-04, Oscar pidió ocultarlo para todos los
+// perfiles) — sigue en PATIENT_STATUS_LABELS para que un paciente que ya
+// quedó en ese estado antes de este cambio se siga mostrando como "De alta"
+// en vez de la clave cruda, pero ya no se puede elegir desde ningún selector.
+const ALL_STATUS_OPTIONS = Object.keys(PATIENT_STATUS_LABELS).filter((s) => s !== 'alta');
 
 // Píldora de "obligatorio" junto al label — más visible que un asterisco suelto.
 function RequiredBadge() {
