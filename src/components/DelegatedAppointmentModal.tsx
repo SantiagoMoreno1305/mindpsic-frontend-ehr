@@ -657,6 +657,28 @@ export default function DelegatedAppointmentModal({
     lastAutoSizedPatientId.current = null;
   }, [initialData, isOpen]);
 
+  // Precarga del tratante registrado del paciente cuando el modal se abre ya
+  // con un paciente conocido (p. ej. "Agendar cita" desde la fila de un
+  // paciente en PacientesPanel) — ese `initialData` no manda `psychologist`/
+  // `userId`, a diferencia de reprogramar una cita existente, así que sin
+  // esto el select de tratante quedaba vacío ahí mientras que buscando al
+  // paciente a mano (botón "Agendar cita" general) sí se precargaba (ver
+  // el onMouseDown del buscador más abajo). Mismo criterio que ese buscador:
+  // solo si el tratante sigue activo en el tenant y el usuario logueado no
+  // es un ESPECIALISTA_B2B (ese select siempre queda fijo a sí mismo). Corre
+  // en un efecto aparte (no en el de arriba) porque `specialists` puede
+  // tardar en llegar de su propio fetch — por eso valida contra `prev.userId`
+  // en vez de pisar una elección manual posterior.
+  useEffect(() => {
+    if (isEditingAppointment || !isOpen) return;
+    const patientPsychologistId = selectedPatientFull?.psychologistId || selectedPatientFull?.psychologist?.id || '';
+    if (!patientPsychologistId) return;
+    const storedUser = getStoredUser();
+    if (storedUser?.role === 'ESPECIALISTA_B2B') return;
+    if (!specialists.some((s) => s.id === patientPsychologistId)) return;
+    setForm((prev) => (prev.userId ? prev : { ...prev, userId: patientPsychologistId }));
+  }, [selectedPatientFull, specialists, isEditingAppointment, isOpen]);
+
   // ── Fetch datos al abrir ──────────────────────────────────────────────
   useEffect(() => {
     if (!isOpen) return;

@@ -356,6 +356,11 @@ export default function App() {
           if (notif.type === 'CRISIS_ENCOUNTER_CRITICAL' || notif.type === 'CRISIS_ENCOUNTER_FOLLOWUP') {
             toastAlertaCritica(notif.message);
           }
+          // Señal de riesgo que detectó la app móvil del paciente (2026-12-03).
+          // Nadie lo atendió todavía: es la que MÁS necesita interrumpir.
+          if (notif.type === 'CRISIS_SIGNAL_APP') {
+            toastAlertaCritica(notif.message);
+          }
         });
       } catch {
         // Fallo silencioso — un poll perdido no debe interrumpir la sesión

@@ -13,7 +13,7 @@
  * busca del lado del servidor — GET /api/patients?q=&page=&limit=20 — nunca
  * se trae todo de una vez.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Search, UserPlus, CalendarPlus, ChevronLeft, ChevronRight, ChevronDown, Filter, X, Pencil, PhoneCall, Upload, SendHorizontal, MoreVertical, History, Smartphone, Trash2, ArrowUp, ArrowDown, ArrowUpDown, Check, RefreshCw, Star } from 'lucide-react';
 import { apiFetch } from '../../lib/apiClient';
@@ -58,9 +58,12 @@ const STATUS_DOT_COLORS: Record<string, string> = {
   anulado: 'bg-rose-500',
 };
 
-const STATUS_OPTIONS: { value: string; label: string }[] = Object.entries(PATIENT_STATUS_LABELS).map(
-  ([value, label]) => ({ value, label })
-);
+// "alta" se excluye del filtro y del menú de cambio de estado (decisión
+// 2026-12-04, oculto para todos los perfiles) — mismo criterio que
+// ALL_STATUS_OPTIONS en CreatePatientModal.tsx.
+const STATUS_OPTIONS: { value: string; label: string }[] = Object.entries(PATIENT_STATUS_LABELS)
+  .filter(([value]) => value !== 'alta')
+  .map(([value, label]) => ({ value, label }));
 
 // Búsqueda/filtros/página — se guardan en sessionStorage (dura mientras la
 // pestaña siga abierta, no para siempre como localStorage) porque este panel
@@ -248,6 +251,18 @@ export default function PacientesPanel({ token, onSelectPatient, userRole, userI
   const [bulkImportOpen, setBulkImportOpen] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [scheduleForPatient, setScheduleForPatient] = useState<BackendPatient | null>(null);
+  // Objeto estable por paciente (no un literal nuevo en cada render) — si no,
+  // cualquier re-render de este panel (p. ej. el poll de notificaciones de
+  // staff cada 45s en App.tsx, que cae en cascada hasta aquí) le pasaba a
+  // DelegatedAppointmentModal un `initialData` con identidad nueva aunque el
+  // contenido fuera el mismo, y su efecto de reset (atado a `[initialData,
+  // isOpen]`) se volvía a disparar: cerraba el panel de autorización, botaba
+  // el código de verificación pendiente y pisaba lo que el usuario ya hubiera
+  // tocado en el formulario. Se recalcula solo cuando cambia el paciente.
+  const scheduleInitialData = useMemo(
+    () => (scheduleForPatient ? { patient: scheduleForPatient, patientId: scheduleForPatient.id } : undefined),
+    [scheduleForPatient]
+  );
   const [editOpen, setEditOpen] = useState(false);
   const [editPatientTarget, setEditPatientTarget] = useState<BackendPatient | null>(null);
   const [statusHistoryPatient, setStatusHistoryPatient] = useState<BackendPatient | null>(null);
@@ -1047,7 +1062,7 @@ export default function PacientesPanel({ token, onSelectPatient, userRole, userI
       <DelegatedAppointmentModal
         isOpen={scheduleOpen}
         onClose={() => setScheduleOpen(false)}
-        initialData={scheduleForPatient ? { patient: scheduleForPatient, patientId: scheduleForPatient.id } : undefined}
+        initialData={scheduleInitialData}
         onSuccess={() => {
           setScheduleOpen(false);
           fetchPatients({ force: true });

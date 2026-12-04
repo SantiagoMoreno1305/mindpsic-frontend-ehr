@@ -80,12 +80,18 @@ const RISK_STYLES: Record<string, string> = {
   bajo: 'bg-emerald-100 text-emerald-700',
 };
 
+// "alta" se excluye del filtro visible (decisión 2026-12-04, oculto para
+// todos los perfiles) — mismo criterio que PacientesPanel.tsx y
+// CreatePatientModal.tsx. STATUS_LABELS sí lo conserva, para no mostrar la
+// clave cruda si algún reporte trae un paciente que ya quedó en ese estado.
 const STATUS_OPTIONS: { value: string; label: string }[] = [
   { value: 'activo', label: 'Atendida' },
   { value: 'pausa', label: 'En pausa' },
-  { value: 'alta', label: 'De alta' },
 ];
-const STATUS_LABELS: Record<string, string> = Object.fromEntries(STATUS_OPTIONS.map((s) => [s.value, s.label]));
+const STATUS_LABELS: Record<string, string> = Object.fromEntries([
+  ...STATUS_OPTIONS.map((s) => [s.value, s.label]),
+  ['alta', 'De alta'],
+]);
 
 function fmtDate(value?: string | null) {
   if (!value) return null;
@@ -137,6 +143,15 @@ export default function ReportsPanel({
   const [error, setError] = useState<string | null>(null);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [scheduleForPatient, setScheduleForPatient] = useState<CaseloadPatient | null>(null);
+  // Mismo fix que PacientesPanel.tsx: objeto estable por paciente — un
+  // literal nuevo en cada render reactivaba el efecto de reset del modal
+  // (atado a `[initialData, isOpen]`) con cada re-render del panel (p. ej.
+  // el poll de notificaciones de staff cada 45s), botando lo que el usuario
+  // ya hubiera tocado en el formulario de agendamiento.
+  const scheduleInitialData = useMemo(
+    () => (scheduleForPatient ? { patient: scheduleForPatient, patientId: scheduleForPatient.id } : undefined),
+    [scheduleForPatient]
+  );
   // Filtro de estado — controla tanto lo que se ve en pantalla (caseload,
   // sin seguimiento, documentación pendiente) como lo que se incluye en la
   // descarga Excel, para que el archivo sea exactamente lo que el psicólogo
@@ -610,7 +625,7 @@ export default function ReportsPanel({
       <DelegatedAppointmentModal
         isOpen={scheduleOpen}
         onClose={() => setScheduleOpen(false)}
-        initialData={scheduleForPatient ? { patient: scheduleForPatient, patientId: scheduleForPatient.id } : undefined}
+        initialData={scheduleInitialData}
         onSuccess={() => {
           setScheduleOpen(false);
           fetchReport();
