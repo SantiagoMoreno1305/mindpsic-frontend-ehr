@@ -10,7 +10,7 @@
  * opcionales/aditivos — no afecta a quienes listan la agenda completa).
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Loader2, CalendarDays, Info, Pencil, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Loader2, CalendarDays, Info, Pencil, X, RotateCcw } from 'lucide-react';
 import { apiFetch } from '../lib/apiClient';
 import { esCitaInactiva, ocupaHorario } from '../lib/appointmentStatus';
 
@@ -65,7 +65,23 @@ const MONTH_STATUS = {
   Atendida: { label: 'Atendida', chip: 'border-emerald-200 bg-emerald-50 text-emerald-800', dot: 'bg-emerald-500' },
   Reprogramada: { label: 'Reprogramada', chip: 'border-violet-200 bg-violet-50 text-violet-800', dot: 'bg-violet-400' },
   Cancelada: { label: 'Liberado', chip: 'border-dashed border-slate-400 bg-white text-slate-600', dot: 'bg-slate-400' },
+  // Mismo tratamiento que 'Cancelada' (libera horario), pero con su propia
+  // etiqueta para que quien agenda vea POR QUÉ quedó libre ese espacio
+  // (decisión 2026-12-04, pedido de Oscar tras confundir "Ocupado" con un
+  // espacio que ya se había liberado por inasistencia).
+  'No Atendido': { label: 'Liberado (inasistencia)', chip: 'border-dashed border-amber-400 bg-white text-amber-700', dot: 'bg-amber-500' },
 } as const;
+
+// Motivo legible por el que un horario con cita INACTIVA (ver esCitaInactiva)
+// quedó libre de nuevo — para el tooltip/badge del grid semanal/diario.
+function freedSlotReason(status: string): string {
+  switch (status) {
+    case 'No Atendido': return 'Por inasistencia';
+    case 'Reasignada': return 'Cambio de tratante';
+    case 'Anulada': return 'Autorización cerrada';
+    default: return 'Por cancelación';
+  }
+}
 
 function monthStart(date: Date): Date {
   return new Date(date.getFullYear(), date.getMonth(), 1);
@@ -81,6 +97,48 @@ export function slotConflicts(dateTimeLocal: string, occupied: Iterable<string>)
     if (Number.isFinite(otherStart) && start < otherStart + APPOINTMENT_DURATION_MINUTES * 60_000 && otherStart < end) return true;
   }
   return false;
+}
+
+// Primer instante, dentro de [searchStartMs, searchEndMs), en el que ARRANCA
+// una sesión completa (APPOINTMENT_DURATION_MINUTES) sin chocar con nada de
+// `occupiedStarts` -- null si no hay ningún instante de arranque posible. A
+// diferencia de slotConflicts (que solo responde sí/no para UN horario
+// puntual), esto permite que una cita que invade apenas el inicio de una
+// celda (p. ej. 17:20-18:05 sobre la celda de las 18:00) no bloquee el resto
+// de esa celda: el próximo horario agendable pasa a ser justo cuando termina
+// la cita anterior (18:05), igual que Teams/Outlook, que permiten agendar
+// back-to-back (decisión 2026-12-04, pedido de Oscar).
+//
+// `searchEndMs` acota dónde puede ARRANCAR la sesión (para que esta celda no
+// le robe un horario a la siguiente, ofreciendo el mismo arranque en dos
+// celdas a la vez) -- NO exige que la sesión completa termine antes de ese
+// límite. Si el arranque válido cae cerca del borde (p. ej. son las 6:25pm y
+// la celda es la de las 18:00-19:00), la sesión puede terminar pasada esa
+// hora (19:10) e invadir visualmente la fila siguiente, exactamente igual
+// que ya hace cualquier cita existente que arranca tarde en su propia celda
+// (decisión 2026-12-04, pedido de Oscar: antes esto bloqueaba la celda por
+// completo apenas no alcanzaban a caber los 45 minutos ENTEROS antes de las
+// 19:00, aunque el arranque en sí fuera perfectamente válido).
+function findEarliestFreeStart(searchStartMs: number, searchEndMs: number, occupiedStarts: Iterable<string>): number | null {
+  const durationMs = APPOINTMENT_DURATION_MINUTES * 60_000;
+  const intervals = [...occupiedStarts]
+    .map((value) => new Date(value).getTime())
+    .filter((start) => Number.isFinite(start))
+    .map((start) => ({ start, end: start + durationMs }))
+    .sort((a, b) => a.start - b.start);
+
+  let candidate = searchStartMs;
+  let advanced = true;
+  while (advanced) {
+    advanced = false;
+    for (const interval of intervals) {
+      if (candidate < interval.end && interval.start < candidate + durationMs) {
+        candidate = interval.end;
+        advanced = true;
+      }
+    }
+  }
+  return candidate < searchEndMs ? candidate : null;
 }
 
 function getMonday(d: Date): Date {
@@ -204,15 +262,30 @@ export default function PsychologistAvailabilityGrid({
   }, [psychologistId, view, weekStart.getTime(), month.getTime(), refreshKey]);
 
   const occupied = new Set<string>(isPlaceholder ? [] : busyDateTimes || []);
-  const cancelled = new Set<string>();
+  // Guarda el status real (no solo que "se liberó") para poder mostrar el
+  // motivo (cancelación, inasistencia, etc.) en el badge del slot.
+  const freedSlots = new Map<string, string>();
   for (const appt of appointments) {
     if (isPlaceholder) continue;
     if (appt.id === excludeAppointmentId) continue;
     const d = new Date(appt.date);
     const key = toDateTimeLocal(d, d.getHours(), d.getMinutes());
-    if (esCitaInactiva(appt.status)) cancelled.add(key);
+    if (esCitaInactiva(appt.status)) freedSlots.set(key, appt.status);
     else if (ocupaHorario(appt.status)) occupied.add(key);
   }
+
+  // Para calcular disponibilidad (freeStart / bloqueo de celda) las sesiones
+  // ya elegidas en ESTE mismo agendamiento, aunque todavía no se hayan
+  // guardado, también deben contar como ocupadas -- si no, una celda se
+  // pintaba como libre/parcialmente libre aun cuando una sesión pendiente de
+  // guardar ya la invadía, y el clic terminaba rechazado con "se cruza el
+  // horario" (decisión 2026-12-04, pedido de Oscar). Se excluye la que está
+  // en edición (editingIndex), igual que ya hacía el chequeo de la vista
+  // previa más abajo.
+  const occupiedForAvailability = new Set<string>([
+    ...occupied,
+    ...pendingDateTimes.filter((value, index) => index !== editingIndex && value),
+  ]);
 
   const visibleDays = view === 'Día' ? [day] : DAY_LABELS.map((_, index) => addDays(weekStart, index));
   const intervals = Array.from({ length: view === 'Día' ? 48 : 24 }, (_, index) => index * (view === 'Día' ? 30 : 60));
@@ -372,14 +445,13 @@ export default function PsychologistAvailabilityGrid({
                 cellDate.setHours(hour, minute, 0, 0);
                 const key = toDateTimeLocal(cellDate, hour, minute);
                 if (isPlaceholder) return <div key={key} className="h-10 border-b border-l border-slate-200 bg-white" />;
-                const isPast = cellDate.getTime() < Date.now();
                 const pendingIndex = pendingDateTimes.findIndex((value, index) => value && index !== editingIndex
                   && value.slice(0, 13) === key.slice(0, 13)
                   && (view === 'Semana' || Math.floor(Number(value.slice(14)) / 30) === Math.floor(minute / 30)));
                 const preview = editingIndex !== null && previewDateTime && previewDateTime.slice(0, 13) === key.slice(0, 13)
                   && Math.floor(Number(previewDateTime.slice(14)) / (view === 'Día' ? 30 : 60)) === Math.floor(minute / (view === 'Día' ? 30 : 60));
                 if (preview) {
-                  const conflicts = slotConflicts(previewDateTime, [...occupied, ...pendingDateTimes.filter((value, index) => index !== editingIndex && value)]);
+                  const conflicts = slotConflicts(previewDateTime, occupiedForAvailability);
                   return <div key={key} className={`m-0.5 flex h-9 flex-col justify-center rounded border border-dashed px-2 text-[10px] leading-tight ${conflicts ? 'border-red-600 bg-red-50 text-red-800' : 'border-indigo-600 bg-indigo-50 text-indigo-800'}`}><b>Sesión {sessionNumberStart + editingIndex} · {conflicts ? 'Conflicto' : 'Vista previa'}</b><span>{formatSlotTime(previewDateTime)}</span></div>;
                 }
                 if (pendingIndex !== -1) {
@@ -396,31 +468,122 @@ export default function PsychologistAvailabilityGrid({
                     </button>
                   );
                 }
-                if (slotConflicts(key, occupied)) {
+                // Ya no es "¿hay ALGÚN conflicto en este bloque?" sino "¿cuál
+                // es el primer instante, dentro de este bloque, en el que
+                // cabe una sesión completa sin chocar con nada?" -- así una
+                // cita que invade apenas el inicio de la celda (p. ej.
+                // 17:20-18:05 sobre la celda de las 18:00) ya no bloquea el
+                // resto: el próximo horario agendable pasa a ser justo
+                // cuando termina esa cita (18:05), igual que Teams/Outlook,
+                // que permiten agendar back-to-back (decisión 2026-12-04,
+                // pedido de Oscar). Esto también reemplaza/generaliza el
+                // ajuste anterior de "si son las 4:39pm y el bloque es de
+                // 4-4:45pm, agendar a las 4:39" -- acá sale solo, porque la
+                // búsqueda ya arranca en max(inicio del bloque, ahora).
+                const cellIntervalMs = (view === 'Día' ? 30 : 60) * 60_000;
+                const cellWindowEnd = cellDate.getTime() + cellIntervalMs;
+                const freeStart = findEarliestFreeStart(Math.max(cellDate.getTime(), Date.now()), cellWindowEnd, occupiedForAvailability);
+                const isPast = freeStart === null;
+                if (!isPast && freeStart !== cellDate.getTime() && slotConflicts(key, occupiedForAvailability)) {
+                  // Hay una cita que invade el inicio de esta celda pero deja
+                  // tiempo libre real más adelante dentro del mismo bloque
+                  // (p. ej. termina a las 18:05 y la celda es la de las 18:00
+                  // a 19:00) -- se agenda a partir de ahí, no se bloquea toda
+                  // la celda.
+                  const freeStartDate = new Date(freeStart);
+                  const freeStartLabel = `${pad(freeStartDate.getHours())}:${pad(freeStartDate.getMinutes())}`;
+                  // No reusar `freeStart` tal cual quedó calculado en este
+                  // render -- si el usuario deja el modal abierto y hace
+                  // clic más tarde (ya pasadas las 18:05, por ejemplo),
+                  // tomar la hora real del clic, no la de cuando se pintó
+                  // la celda (decisión 2026-12-04, pedido de Oscar).
+                  const pickTime = () => {
+                    const fresh = findEarliestFreeStart(Math.max(cellDate.getTime(), Date.now()), cellWindowEnd, occupiedForAvailability);
+                    const d = fresh === null ? freeStartDate : new Date(fresh);
+                    return toDateTimeLocal(d, d.getHours(), d.getMinutes());
+                  };
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      disabled={editingIndex !== null || loading || loadError}
+                      onClick={() => onSlotPick(pickTime())}
+                      title={loading || loadError ? 'Espera a que se consulte la disponibilidad' : `Horario parcialmente ocupado — agendar a partir de las ${freeStartLabel}`}
+                      className={`relative h-10 border-b border-l border-slate-200 transition-colors ${
+                        editingIndex !== null || loading || loadError ? 'cursor-not-allowed bg-slate-50' : 'cursor-pointer bg-white hover:bg-indigo-50'
+                      }`}
+                    >
+                      <span className="absolute inset-0.5 flex flex-col items-start justify-center rounded border border-dashed border-slate-500 px-2 text-left text-[10px] leading-tight text-slate-700"><b>Libre desde {freeStartLabel}</b></span>
+                    </button>
+                  );
+                }
+                if (isPast && slotConflicts(key, occupiedForAvailability)) {
                   const appointment = appointments.find((appt) => {
                     if (appt.id === excludeAppointmentId || !ocupaHorario(appt.status)) return false;
                     const start = new Date(appt.date);
                     return slotConflicts(key, [toDateTimeLocal(start, start.getHours(), start.getMinutes())]);
                   });
                   const status = appointment && MONTH_STATUS[appointment.status as keyof typeof MONTH_STATUS];
-                  return <div key={key} title={appointment?.patient ? `${appointment.patient.firstName} ${appointment.patient.lastName} · ${appointment.status}` : 'Ocupado'} className={`m-0.5 flex h-9 items-center rounded border px-2 text-[10px] font-semibold ${status?.chip || 'border-slate-200 bg-slate-100 text-slate-600'}`}>{status?.label || 'Ocupado'}</div>;
+                  // Mismo horario con DOS citas: una inactiva (se liberó por
+                  // cancelación/inasistencia) y esta otra activa que lo volvió
+                  // a ocupar. Sin esto se ve igual que cualquier cita nueva y
+                  // se pierde que ese espacio ya tuvo un problema antes
+                  // (decisión 2026-12-04, pedido de Oscar).
+                  const previouslyFreedStatus = freedSlots.get(key);
+                  // Si nada de esto es una cita real sino otra sesión de ESTE
+                  // mismo agendamiento aún sin guardar (ver
+                  // occupiedForAvailability arriba), no hay paciente/estado
+                  // que mostrar -- se avisa como tal en vez de decir
+                  // "Ocupado" a secas, que sugeriría una cita real ajena.
+                  const baseTitle = appointment?.patient
+                    ? `${appointment.patient.firstName} ${appointment.patient.lastName} · ${appointment.status}`
+                    : 'Ocupado por otra sesión de este mismo agendamiento (sin guardar)';
+                  const title = previouslyFreedStatus
+                    ? `${baseTitle} — este horario se había liberado antes (${freedSlotReason(previouslyFreedStatus)}) y ya fue vuelto a ocupar`
+                    : baseTitle;
+                  return (
+                    <div key={key} title={title} className={`m-0.5 flex h-9 items-center gap-1 rounded border px-2 text-[10px] font-semibold ${status?.chip || 'border-slate-200 bg-slate-100 text-slate-600'}`}>
+                      {previouslyFreedStatus && <RotateCcw className="h-3 w-3 shrink-0 text-amber-600" />}
+                      <span className="truncate">{status?.label || 'Ocupado'}</span>
+                    </div>
+                  );
                 }
-                // Un horario con una cita CANCELADA sigue disponible — se
-                // marca con borde punteado, sin bloquear el clic para volver a agendar.
-                const wasCancelled = cancelled.has(key);
+                // Un horario con una cita INACTIVA (cancelada, no atendida,
+                // anulada o reasignada) sigue disponible — se marca con
+                // borde punteado y el motivo real, sin bloquear el clic para
+                // volver a agendar.
+                const freedStatus = freedSlots.get(key);
+                const wasCancelled = freedStatus !== undefined;
+                const freedReason = wasCancelled ? freedSlotReason(freedStatus) : '';
+                // Si "ahora" cae DENTRO de este bloque (p. ej. son las 4:39pm
+                // y este es el bloque de 4-4:45pm, que sigue agendable por el
+                // fix de arriba), agendar debe tomar la hora real en que se
+                // hace clic, no la hora nominal del bloque (4:00pm) — si no,
+                // quedaría una cita "agendada" 39 minutos en el pasado
+                // (decisión 2026-12-04, pedido de Oscar). `freeStart` ya
+                // resuelve esto (arranca la búsqueda en max(bloque, ahora)).
+                const isCurrentSlot = !isPast && freeStart !== cellDate.getTime();
+                // Mismo motivo que en la rama de arriba: recalcular en el
+                // momento del clic, no reusar el `freeStart` de este render.
+                const pickTime = () => {
+                  const fresh = findEarliestFreeStart(Math.max(cellDate.getTime(), Date.now()), cellWindowEnd, occupiedForAvailability);
+                  if (fresh === null) return key;
+                  const d = new Date(fresh);
+                  return toDateTimeLocal(d, d.getHours(), d.getMinutes());
+                };
                 return (
                   <button
                     key={key}
                     type="button"
                     disabled={isPast || editingIndex !== null || loading || loadError}
-                    onClick={() => onSlotPick(key)}
-                    title={isPast ? undefined : loading || loadError ? 'Espera a que se consulte la disponibilidad' : wasCancelled ? 'Horario disponible — la cita anterior aquí fue cancelada' : 'Usar este horario'}
+                    onClick={() => onSlotPick(pickTime())}
+                    title={isPast ? undefined : loading || loadError ? 'Espera a que se consulte la disponibilidad' : isCurrentSlot ? 'Agendar ahora mismo' : wasCancelled ? `Horario disponible — la cita anterior aquí quedó libre (${freedReason})` : 'Usar este horario'}
                     className={`relative h-10 border-b border-l border-slate-200 transition-colors ${
                       isPast || editingIndex !== null || loading || loadError ? 'cursor-not-allowed bg-slate-50' : 'cursor-pointer bg-white hover:bg-indigo-50'
                     }`}
                   >
                     {wasCancelled && !isPast && (
-                      <span className="absolute inset-0.5 flex flex-col items-start justify-center rounded border border-dashed border-slate-500 px-2 text-left text-[10px] leading-tight text-slate-700"><b>Libre</b><span>Por cancelación</span></span>
+                      <span className="absolute inset-0.5 flex flex-col items-start justify-center rounded border border-dashed border-slate-500 px-2 text-left text-[10px] leading-tight text-slate-700"><b>Libre</b><span>{freedReason}</span></span>
                     )}
                   </button>
                 );
@@ -437,7 +600,7 @@ export default function PsychologistAvailabilityGrid({
       {view === 'Mes' ? (
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-[10px] text-slate-600">
           <b className="text-slate-800">Horarios:</b>
-          {(['Pendiente', 'Atendida', 'Reprogramada', 'Cancelada'] as const).map((status) => <span key={status} className="flex items-center gap-1"><span className={status === 'Cancelada' ? 'h-3 w-3 rounded border border-dashed border-slate-500' : `h-2.5 w-2.5 rounded-full ${MONTH_STATUS[status].dot}`} />{MONTH_STATUS[status].label}</span>)}
+          {(['Pendiente', 'Atendida', 'Reprogramada', 'Cancelada', 'No Atendido'] as const).map((status) => <span key={status} className="flex items-center gap-1"><span className={status === 'Cancelada' || status === 'No Atendido' ? 'h-3 w-3 rounded border border-dashed border-slate-500' : `h-2.5 w-2.5 rounded-full ${MONTH_STATUS[status].dot}`} />{MONTH_STATUS[status].label}</span>)}
           <span className="flex items-center gap-1"><span className="h-3 w-3 rounded bg-indigo-700" /> Selección sin guardar</span>
           <span className="ml-auto flex items-center gap-1"><Info className="h-3.5 w-3.5" /> Selecciona un día para consultar sus horarios disponibles.</span>
         </div>
@@ -448,6 +611,7 @@ export default function PsychologistAvailabilityGrid({
         <span className="flex items-center gap-1"><span className="h-3 w-3 rounded bg-indigo-700" /> Seleccionado sin guardar</span>
         {editingIndex !== null && <span className="flex items-center gap-1"><span className="h-3 w-3 rounded border border-dashed border-indigo-600 bg-indigo-50" /> Vista previa</span>}
         <span className="flex items-center gap-1"><span className="h-3 w-3 rounded border border-dashed border-slate-500" /> {MONTH_STATUS.Cancelada.label}</span>
+        <span className="flex items-center gap-1"><RotateCcw className="h-3.5 w-3.5 text-amber-600" /> Reocupado tras liberarse</span>
         <span className="h-4 border-l border-slate-300" />
         <b className="text-slate-800">Atenciones:</b>
         {(['Pendiente', 'Atendida', 'Reprogramada'] as const).map((status) => <span key={status} className="flex items-center gap-1"><span className={`h-2.5 w-2.5 rounded-full ${MONTH_STATUS[status].dot}`} /> {MONTH_STATUS[status].label}</span>)}
@@ -462,16 +626,12 @@ export default function PsychologistAvailabilityGrid({
             <span className="text-xs">Selecciona horarios disponibles en el calendario.</span>
           </div>
         ) : pendingDateTimes.map((dt, index) => (
-          <div key={index} className={`mb-2 flex flex-wrap items-center gap-3 rounded-lg border px-3 py-2 text-xs ${!dt ? 'border-dashed border-amber-300 bg-amber-50 text-amber-800' : editingIndex === index ? 'border-indigo-300 bg-indigo-50 text-slate-700' : 'border-slate-200 bg-slate-50 text-slate-700'}`}>
-            <b className={`w-24 shrink-0 ${dt ? 'text-slate-900' : 'text-amber-900'}`}>Sesión {sessionNumberStart + index}</b>
-            {dt ? (
-              <span className="border-l border-slate-300 pl-3">{formatChosenDate(dt)} · {formatSlotTime(dt)}</span>
-            ) : (
-              <span className="border-l border-amber-300 pl-3 font-semibold">Sin horario asignado — selecciónalo en el calendario</span>
-            )}
-            {dt && editingIndex === index && <span className="ml-auto rounded border border-indigo-200 bg-indigo-100 px-2 py-0.5 font-semibold text-indigo-700">Editando</span>}
-            {dt && onSlotEdit && <button type="button" onClick={() => onSlotEdit(index)} aria-label={`Editar sesión ${sessionNumberStart + index}`} className={`${editingIndex === index ? '' : 'ml-auto'} inline-flex items-center gap-1 font-semibold text-indigo-700 hover:text-indigo-900`}><Pencil className="h-3.5 w-3.5" /> Editar</button>}
-            {dt && <button type="button" onClick={() => onSlotClear(dt)} aria-label={`Quitar sesión ${sessionNumberStart + index}`} className="text-slate-500 hover:text-slate-900"><X className="h-4 w-4" /></button>}
+          <div key={index} className={`mb-2 flex flex-wrap items-center gap-3 rounded-lg border px-3 py-2 text-xs ${editingIndex === index ? 'border-indigo-300 bg-indigo-50 text-slate-700' : 'border-slate-200 bg-slate-50 text-slate-700'}`}>
+            <b className="w-24 shrink-0 text-slate-900">Sesión {sessionNumberStart + index}</b>
+            <span className="border-l border-slate-300 pl-3">{formatChosenDate(dt)} · {formatSlotTime(dt)}</span>
+            {editingIndex === index && <span className="ml-auto rounded border border-indigo-200 bg-indigo-100 px-2 py-0.5 font-semibold text-indigo-700">Editando</span>}
+            {onSlotEdit && <button type="button" onClick={() => onSlotEdit(index)} aria-label={`Editar sesión ${sessionNumberStart + index}`} className={`${editingIndex === index ? '' : 'ml-auto'} inline-flex items-center gap-1 font-semibold text-indigo-700 hover:text-indigo-900`}><Pencil className="h-3.5 w-3.5" /> Editar</button>}
+            <button type="button" onClick={() => onSlotClear(dt)} aria-label={`Quitar sesión ${sessionNumberStart + index}`} className="text-slate-500 hover:text-slate-900"><X className="h-4 w-4" /></button>
           </div>
         ))}
         <p className="mt-2 text-xs text-slate-500">Horario de Bogotá (UTC−5)</p>

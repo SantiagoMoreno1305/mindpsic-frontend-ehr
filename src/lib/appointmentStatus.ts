@@ -6,7 +6,12 @@
 //  - 'Por reagendar': pasó al nuevo tratante pero su hora ya estaba ocupada.
 //    Sigue siendo una sesión pendiente (reserva cupo), pero su fecha no vale:
 //    no ocupa horario y se resuelve reprogramándola, aunque esa fecha ya pasó.
-export const ESTADOS_CITA_INACTIVOS = ['Cancelada', 'Anulada', 'Reasignada'] as const;
+//  - 'No Atendido' se sumó acá el 2026-12-04 para que quedara igual que en
+//    Mind (decisión 2026-12-03 allá): un no-show libera el horario de
+//    inmediato, igual que una cancelada. Antes de este cambio, el backend ya
+//    liberaba el cupo pero esta copia del front se quedó atrás y el grid de
+//    disponibilidad seguía pintando "Ocupado" un espacio que ya estaba libre.
+export const ESTADOS_CITA_INACTIVOS = ['Cancelada', 'Anulada', 'Reasignada', 'No Atendido'] as const;
 export const ESTADO_POR_REAGENDAR = 'Por reagendar';
 
 export function esCitaInactiva(status: string | null | undefined): boolean {
