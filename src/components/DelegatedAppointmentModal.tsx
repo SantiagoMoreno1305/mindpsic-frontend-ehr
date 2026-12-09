@@ -858,6 +858,21 @@ export default function DelegatedAppointmentModal({
         toast.error('Selecciona un horario para cada cita en el calendario.');
         return;
       }
+      // Un horario elegido hace rato (p. ej. se llenó el resto del
+      // formulario y se confirma varios minutos después) sigue siendo
+      // válido mientras no se haya cerrado del todo su propia ventana de
+      // 45 min -- igual que en la grilla, no hace falta que sea exactamente
+      // "ahora". Pero si esa ventana ya se cerró por completo (se tardó
+      // tanto que la sesión elegida ya habría terminado), no se deja crear
+      // una cita que nace vencida: se avisa cuál sesión hay que reprogramar
+      // en vez de enviarla en silencio (decisión 2026-12-07, pedido de
+      // Oscar).
+      const staleIndex = slotDates.findIndex((dateTime) => new Date(dateTime).getTime() + APPOINTMENT_DURATION_MINUTES * 60_000 < Date.now());
+      if (staleIndex !== -1) {
+        const staleSessionNumber = (scheduleSummary?.appointments?.length || 0) + 1 + staleIndex;
+        toast.error(`Sesión ${staleSessionNumber}: ese horario ya no es agendable (pasó demasiado tiempo). Elige una hora nueva.`);
+        return;
+      }
       if ((!isUnlimitedAuth && slotDates.length > (scheduleSummary?.sessionsRemaining ?? 0)) || slotDates.some((dateTime, index) => slotConflicts(dateTime, [...psychologistBusyTimes, ...slotDates.filter((_, otherIndex) => otherIndex !== index)]))) {
         toast.error('Revisa el cupo y los horarios seleccionados antes de confirmar.');
         return;
