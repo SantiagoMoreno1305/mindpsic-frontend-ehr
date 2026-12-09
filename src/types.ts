@@ -305,6 +305,8 @@ export interface BackendPatient {
   tenantId?: string;
   recordNumber?: string;
   status?: string;
+  // Fecha del último cambio de estado (null si no hay historial que coincida).
+  statusChangedAt?: string | null;
   estrato?: number | null;
   riskLevel?: string;
   psychologist?: { id: string; name: string } | null;

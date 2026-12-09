@@ -822,6 +822,7 @@ export default function PacientesPanel({ token, onSelectPatient, userRole, userI
                   <td className={`px-3 ${rowPad}`}>
                     <div className="flex items-center gap-2">
                       <span className={`h-2 w-2 shrink-0 rounded-full ${STATUS_DOT_COLORS[p.status || 'activo'] || 'bg-slate-300'}`} />
+                      <div className="min-w-0">
                       {canManageStatus ? (
                         <button
                           type="button"
@@ -851,6 +852,12 @@ export default function PacientesPanel({ token, onSelectPatient, userRole, userI
                           {PATIENT_STATUS_LABELS[p.status || 'activo'] || p.status}
                         </span>
                       )}
+                      {p.statusChangedAt && (
+                        <span className="block text-[11px] text-slate-400" title="Fecha del último cambio de estado">
+                          {new Date(p.statusChangedAt).toLocaleDateString('es-CO', { day: '2-digit', month: 'short', year: 'numeric' })}
+                        </span>
+                      )}
+                      </div>
                       {statusMenu?.patientId === p.id && createPortal(
                         <>
                           <div className="fixed inset-0 z-40" onClick={(e) => { e.stopPropagation(); setStatusMenu(null); }} />
@@ -1056,6 +1063,12 @@ export default function PacientesPanel({ token, onSelectPatient, userRole, userI
             showToast(`${baseMsg} Invitación a la app enviada a ${appInvitation.destino}.`);
           } else {
             showToast(`${baseMsg} No se pudo enviar la invitación a la app: ${appInvitation.error}.`);
+          }
+          // Recién creado, lo normal es agendarle la primera cita de una vez
+          // -- se evita que el usuario tenga que volver a buscarlo en la tabla.
+          if (!wasReactivated) {
+            setScheduleForPatient(patient);
+            setScheduleOpen(true);
           }
         }}
       />
