@@ -4,7 +4,8 @@
  * Panel de agendamiento (Día / Semana / Mes) del portal de psicólogos.
  * Tema claro institucional (toast + charcoal), consistente con el resto de ehr.
  */
-import { useMemo, type ComponentType, type ReactNode } from 'react';
+import { useMemo, useState, type ComponentType, type ReactNode } from 'react';
+import { toast } from 'react-hot-toast';
 import {
   ChevronLeft,
   ChevronRight,
@@ -15,7 +16,9 @@ import {
   CalendarDays,
   User2,
   UserRound,
+  Send,
 } from 'lucide-react';
+import { apiFetch } from '../../lib/apiClient';
 
 export type CalendarView = 'day' | 'week' | 'month';
 
@@ -461,6 +464,33 @@ function StatusChip({ status }: { status: string }) {
 
 function ApptCard({ a, compact, onClick, onViewProfile }: { a: CalendarAppointment; compact?: boolean; onClick: () => void; onViewProfile?: () => void }) {
   const isVirtual = a.modalidad === 'Virtual' || a.modalidad === 'VIRTUAL';
+  const [copyingLink, setCopyingLink] = useState(false);
+
+  // Copia al portapapeles el link de un solo uso de la sala privada de esta
+  // cita (decisión 2026-12-09, pedido de Oscar) — para cuando quien agenda ya
+  // está hablando con el paciente por otro canal (llamada, WhatsApp personal)
+  // y solo necesita pegarle el enlace ahí, sin pasar por el envío automático
+  // de "Reenviar link". El link nunca se construye en el frontend: se pide al
+  // backend (ver getAppointmentVideoRoomLink) cada vez, porque es un JWT con
+  // vigencia hasta que cierre la ventana de la cita.
+  async function copySessionLink(e: React.MouseEvent) {
+    e.stopPropagation();
+    setCopyingLink(true);
+    try {
+      const res = await apiFetch(`/api/appointments/${a.id}/video-session/room-link`);
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data?.error || 'No se pudo obtener el link de la sesión.');
+        return;
+      }
+      await navigator.clipboard.writeText(data.link);
+      toast.success('Link de sesión copiado.');
+    } catch {
+      toast.error('No se pudo contactar el servidor.');
+    } finally {
+      setCopyingLink(false);
+    }
+  }
 
   // Ir al perfil del paciente sin abrir la tarjeta (decisión 2026-10-29) —
   // stopPropagation para que el clic en el ícono no dispare también el
@@ -480,10 +510,28 @@ function ApptCard({ a, compact, onClick, onViewProfile }: { a: CalendarAppointme
     </button>
   );
 
+  const copyLinkButton = isVirtual && (
+    <button
+      type="button"
+      onClick={copySessionLink}
+      disabled={copyingLink}
+      title="Copiar link de sesión"
+      className="shrink-0 inline-flex items-center gap-1 rounded-lg p-1.5 text-toast-500 transition-colors hover:bg-toast-50 hover:text-toast-600 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      <Send className="h-4 w-4" />
+      {!compact && <span className="text-xs font-semibold">{copyingLink ? 'Copiando…' : 'Copiar link de sesión'}</span>}
+    </button>
+  );
+
   if (compact) {
     return (
       <div onClick={onClick} className="relative flex cursor-pointer flex-col gap-1.5 overflow-hidden rounded-lg border border-slate-200 bg-white p-2 transition-colors hover:bg-toast-50/60 hover:border-toast-200">
-        {viewProfileButton && <div className="absolute right-1 top-1">{viewProfileButton}</div>}
+        {(viewProfileButton || copyLinkButton) && (
+          <div className="absolute right-1 top-1 flex items-center gap-0.5">
+            {copyLinkButton}
+            {viewProfileButton}
+          </div>
+        )}
         <span className="flex items-center gap-1 text-xs font-semibold text-charcoal-900">
           <Clock className="h-3.5 w-3.5 shrink-0 text-charcoal-400" />
           {fmtTime(a.appDate)}
@@ -520,7 +568,10 @@ function ApptCard({ a, compact, onClick, onViewProfile }: { a: CalendarAppointme
           </p>
         )}
       </div>
-      {viewProfileButton}
+      <div className="flex shrink-0 items-center gap-1">
+        {copyLinkButton}
+        {viewProfileButton}
+      </div>
     </div>
   );
 }

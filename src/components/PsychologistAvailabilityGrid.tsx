@@ -10,7 +10,7 @@
  * opcionales/aditivos — no afecta a quienes listan la agenda completa).
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Loader2, CalendarDays, Info, Pencil, X, RotateCcw } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Loader2, CalendarDays, Info, Pencil, X, RotateCcw, Send } from 'lucide-react';
 import { apiFetch } from '../lib/apiClient';
 import { esCitaInactiva, ocupaHorario } from '../lib/appointmentStatus';
 
@@ -48,6 +48,16 @@ interface PsychologistAvailabilityGridProps {
   excludeAppointmentId?: string;
   sessionNumberStart?: number;
   onSlotEdit?: (index: number) => void;
+  // Reenviar por Email/WhatsApp el link real de la sala privada de cada
+  // sesión (alineado por índice con pendingDateTimes) — solo tiene sentido
+  // para una cita Virtual ya guardada, nunca para una selección todavía sin
+  // confirmar. El link en sí es un JWT de acceso de un solo destinatario
+  // (ver buildVideoSessionLink en línea247-video-session.controller.js del
+  // backend de Mind) -- nunca se arma ni se muestra en el frontend, por eso
+  // esto es un botón de "reenviar", no de "copiar link".
+  sessionResendable?: boolean[];
+  onResendLink?: (index: number) => void;
+  resendingLinkIndex?: number | null;
   editingIndex?: number | null;
   previewDateTime?: string;
   focusDateTime?: string;
@@ -188,6 +198,9 @@ export default function PsychologistAvailabilityGrid({
   excludeAppointmentId,
   sessionNumberStart = 1,
   onSlotEdit,
+  sessionResendable,
+  onResendLink,
+  resendingLinkIndex = null,
   editingIndex = null,
   previewDateTime,
   focusDateTime,
@@ -630,7 +643,17 @@ export default function PsychologistAvailabilityGrid({
             <b className="w-24 shrink-0 text-slate-900">Sesión {sessionNumberStart + index}</b>
             <span className="border-l border-slate-300 pl-3">{formatChosenDate(dt)} · {formatSlotTime(dt)}</span>
             {editingIndex === index && <span className="ml-auto rounded border border-indigo-200 bg-indigo-100 px-2 py-0.5 font-semibold text-indigo-700">Editando</span>}
-            {onSlotEdit && <button type="button" onClick={() => onSlotEdit(index)} aria-label={`Editar sesión ${sessionNumberStart + index}`} className={`${editingIndex === index ? '' : 'ml-auto'} inline-flex items-center gap-1 font-semibold text-indigo-700 hover:text-indigo-900`}><Pencil className="h-3.5 w-3.5" /> Editar</button>}
+            {sessionResendable?.[index] && onResendLink && (
+              <button
+                type="button"
+                disabled={resendingLinkIndex === index}
+                onClick={() => onResendLink(index)}
+                className={`${editingIndex === index ? '' : 'ml-auto'} inline-flex items-center gap-1 font-semibold text-indigo-700 hover:text-indigo-900 disabled:cursor-not-allowed disabled:opacity-50`}
+              >
+                <Send className="h-3.5 w-3.5" /> {resendingLinkIndex === index ? 'Enviando…' : 'Reenviar link de sesión'}
+              </button>
+            )}
+            {onSlotEdit && <button type="button" onClick={() => onSlotEdit(index)} aria-label={`Editar sesión ${sessionNumberStart + index}`} className={`${editingIndex === index || sessionResendable?.[index] ? '' : 'ml-auto'} inline-flex items-center gap-1 font-semibold text-indigo-700 hover:text-indigo-900`}><Pencil className="h-3.5 w-3.5" /> Editar</button>}
             <button type="button" onClick={() => onSlotClear(dt)} aria-label={`Quitar sesión ${sessionNumberStart + index}`} className="text-slate-500 hover:text-slate-900"><X className="h-4 w-4" /></button>
           </div>
         ))}
