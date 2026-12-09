@@ -1278,6 +1278,17 @@ export default function AdminPortal({ navRequest, onUserUpdated }: AdminPortalPr
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, currentUser]);
 
+  // El calendario de Tablero Gerencial lee `realAppointments`, que
+  // `useAppointments` solo trae una vez al montar este portal — una cita
+  // agendada desde otro flujo (p. ej. el modal de Pacientes, que refresca su
+  // propia lista pero no esta) se quedaba invisible aquí hasta refrescar la
+  // página entera. Se refresca sola cada vez que se entra a esta pestaña
+  // (hallazgo 2026-12-09, pedido de Oscar).
+  useEffect(() => {
+    if (activeTab === 'metrics') refetchAppointments();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab]);
+
   const DASH_RIPS_PAGE_SIZE = 10;
   const [dashRipsPage, setDashRipsPage] = useState(1);
   useEffect(() => {
