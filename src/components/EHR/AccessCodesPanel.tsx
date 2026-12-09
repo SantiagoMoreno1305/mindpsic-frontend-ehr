@@ -260,6 +260,13 @@ export default function AccessCodesPanel({ canCreate = true }: { canCreate?: boo
   const [savingLugar, setSavingLugar] = useState(false);
   const [editLugarError, setEditLugarError] = useState<string | null>(null);
   const [expiresAt, setExpiresAt] = useState('');
+  // Por defecto sin vencimiento -- el caso más común hoy es el código fijo
+  // de un convenio para línea24/7, que no debería vencer nunca. Un
+  // <input type="date"> vacío ya significaba "sin vencimiento" para el
+  // backend, pero una casilla vacía se ve como un campo sin llenar, no
+  // como una elección a propósito — este checkbox lo deja explícito
+  // (decisión 2026-12-09, pedido de Oscar).
+  const [noExpiry, setNoExpiry] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [evaluationDeadline, setEvaluationDeadline] = useState('');
@@ -320,6 +327,7 @@ export default function AccessCodesPanel({ canCreate = true }: { canCreate?: boo
     setCustomCode('');
     setMaxUses('');
     setExpiresAt('');
+    setNoExpiry(true);
     setEvaluationDeadline('');
     setLugarTipo('');
     setLugarTexto('');
@@ -893,12 +901,24 @@ export default function AccessCodesPanel({ canCreate = true }: { canCreate?: boo
               </div>
 
               <div>
-                <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">Vigencia del código (opcional)</label>
+                <div className="flex items-center justify-between">
+                  <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">Vigencia del código</label>
+                  <label className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
+                    <input
+                      type="checkbox"
+                      checked={noExpiry}
+                      onChange={(e) => { setNoExpiry(e.target.checked); if (e.target.checked) setExpiresAt(''); }}
+                      className="h-3.5 w-3.5 rounded border-slate-300"
+                    />
+                    Sin fecha de vencimiento
+                  </label>
+                </div>
                 <input
                   type="date"
                   value={expiresAt}
                   onChange={(e) => setExpiresAt(e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-charcoal-900 outline-none focus:border-toast-400 focus:bg-white focus:ring-2 focus:ring-toast-500/20"
+                  disabled={noExpiry}
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-charcoal-900 outline-none focus:border-toast-400 focus:bg-white focus:ring-2 focus:ring-toast-500/20 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
                 />
                 <p className="mt-1 text-[10.5px] text-slate-400">Hasta cuándo se puede CANJEAR (inclusive). Quien ya lo canjeó puede terminar su evaluación después.</p>
               </div>

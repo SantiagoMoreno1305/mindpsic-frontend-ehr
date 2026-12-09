@@ -81,6 +81,9 @@ import {
   UserRound,
   ShieldCheck,
   Server,
+  Building2,
+  Copy,
+  Link2,
 } from 'lucide-react';
 import CalendarPanel, {
   normalizeStatus,
@@ -501,6 +504,56 @@ export default function PsychologistPortal({
   const [fileSearchQuery, setFileSearchQuery] = useState('');
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(patients[0].id);
   const [activeVideoCall, setActiveVideoCall] = useState<VideoSession | null>(null);
+
+  // ── "Conectar con MindHealth" se divide en dos sub-pestañas: la
+  // videollamada (ya existía) y los códigos de registro a línea24/7 por
+  // convenio (decisión 2026-12-09, pedido de Oscar) — así quien entra a
+  // esta pantalla, sin importar su rol, sabe dónde encontrar el código para
+  // mandárselo a un paciente, sin necesitar el permiso de CEO/DIRECTIVO que
+  // sí hace falta para CREAR códigos nuevos (ver AccessCodesPanel).
+  const [videoSubTab, setVideoSubTab] = useState<'llamada' | 'codigos'>('llamada');
+  const [l247Loading, setL247Loading] = useState(false);
+  const [l247Companies, setL247Companies] = useState<{ id: string; name: string; isDefault: boolean; incluye24x7: boolean }[]>([]);
+  const [l247Codes, setL247Codes] = useState<{ id: string; companyId: string; code: string; status: string }[]>([]);
+  const [copiedL247, setCopiedL247] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (activeTab !== 'video' || videoSubTab !== 'codigos') return;
+    let cancelled = false;
+    (async () => {
+      setL247Loading(true);
+      try {
+        const token = localStorage.getItem('mind_token');
+        const headers = { Authorization: `Bearer ${token}` };
+        const [companiesRes, codesRes] = await Promise.all([
+          fetch(`${getApiBase()}/api/companies`, { headers }),
+          fetch(`${getApiBase()}/api/access-codes?purpose=LINEA247`, { headers }),
+        ]);
+        const companies = companiesRes.ok ? await companiesRes.json() : [];
+        const codes = codesRes.ok ? await codesRes.json() : [];
+        if (cancelled) return;
+        setL247Companies(Array.isArray(companies) ? companies.filter((c: { incluye24x7?: boolean }) => c.incluye24x7) : []);
+        setL247Codes(Array.isArray(codes) ? codes : []);
+      } catch {
+        if (!cancelled) { setL247Companies([]); setL247Codes([]); }
+      } finally {
+        if (!cancelled) setL247Loading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [activeTab, videoSubTab]);
+
+  // Misma base pública que ya usan VideollamadaVercel/InviteToVideoSessionButton
+  // en este mismo portal — para armar el enlace con el código precargado
+  // (?code=XXXX).
+  const linea24x7Url = (import.meta.env.VITE_TELEMEDICINE_URL as string | undefined || 'https://mindhealthips.com/').replace(/\/$/, '');
+
+  function copyL247(id: string, text: string) {
+    navigator.clipboard.writeText(text).then(() => {
+      setCopiedL247(id);
+      setTimeout(() => setCopiedL247((current) => (current === id ? null : current)), 1500);
+    });
+  }
   const [noteForm, setNoteForm] = useState({
     reason: '',
     mentalStatus: '',
@@ -1045,21 +1098,80 @@ export default function PsychologistPortal({
             oculta con CSS al cambiar de pestaña, para no reiniciar la sesión de
             MindHealth dentro del iframe en cada cambio de tab */}
         <div className={activeTab === 'video' ? 'max-w-7xl mx-auto space-y-6 text-left' : 'hidden'}>
-          <div className="relative">
-            {activeVideoCall && (
-              <button
-                onClick={() => setActiveVideoCall(null)}
-                className="absolute top-2 right-2 z-10 bg-stone-900 text-white text-xs px-3 py-1 rounded-lg hover:bg-stone-700 transition cursor-pointer"
-              >
-                Cerrar sala
-              </button>
-            )}
-            <InviteToVideoSessionButton appointmentId={activeVideoCall?.id} />
-            <VideollamadaVercel
-              appointmentId={activeVideoCall?.id}
-              emailUsuario={currentUser?.email}
-            />
+          <div className="flex gap-2 border-b border-slate-200">
+            <button
+              type="button"
+              onClick={() => setVideoSubTab('llamada')}
+              className={`px-3 pb-2 text-sm font-semibold ${videoSubTab === 'llamada' ? 'border-b-2 border-indigo-700 text-indigo-700' : 'text-slate-500'}`}
+            >
+              Videollamada
+            </button>
+            <button
+              type="button"
+              onClick={() => setVideoSubTab('codigos')}
+              className={`px-3 pb-2 text-sm font-semibold ${videoSubTab === 'codigos' ? 'border-b-2 border-indigo-700 text-indigo-700' : 'text-slate-500'}`}
+            >
+              Códigos de registro
+            </button>
           </div>
+
+          {videoSubTab === 'llamada' ? (
+            <div className="relative">
+              {activeVideoCall && (
+                <button
+                  onClick={() => setActiveVideoCall(null)}
+                  className="absolute top-2 right-2 z-10 bg-stone-900 text-white text-xs px-3 py-1 rounded-lg hover:bg-stone-700 transition cursor-pointer"
+                >
+                  Cerrar sala
+                </button>
+              )}
+              <InviteToVideoSessionButton appointmentId={activeVideoCall?.id} />
+              <VideollamadaVercel
+                appointmentId={activeVideoCall?.id}
+                emailUsuario={currentUser?.email}
+              />
+            </div>
+          ) : (
+            <div className="rounded-xl border border-slate-200 bg-white p-5">
+              <h3 className="mb-1 text-sm font-bold text-slate-900">Códigos de registro a línea24/7</h3>
+              <p className="mb-4 text-xs text-slate-500">
+                Comparte este código (o el enlace) con el paciente para que se autorregistre sin tener que buscar su convenio en una lista — útil cuando hay más de un convenio con nombre parecido.
+              </p>
+              {l247Loading ? (
+                <p className="text-xs text-slate-500">Cargando…</p>
+              ) : l247Companies.length === 0 ? (
+                <p className="text-xs text-slate-500">No hay convenios con línea24/7 habilitada en este momento.</p>
+              ) : (
+                <div className="space-y-2">
+                  {l247Companies.map((company) => {
+                    const activeCode = l247Codes.find((c) => c.companyId === company.id && c.status === 'activo');
+                    const link = activeCode ? `${linea24x7Url}/?code=${activeCode.code}` : '';
+                    return (
+                      <div key={company.id} className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs">
+                        <Building2 className="h-4 w-4 shrink-0 text-slate-500" />
+                        <span className="min-w-0 flex-1 truncate font-semibold text-slate-900">
+                          {company.name}{company.isDefault && <span className="ml-1.5 rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">Tu organización</span>}
+                        </span>
+                        {activeCode ? (
+                          <>
+                            <span className="rounded border border-slate-300 bg-white px-2 py-1 font-mono text-[11px] font-bold tracking-wider text-slate-900">{activeCode.code}</span>
+                            <button type="button" onClick={() => copyL247(`${activeCode.id}-code`, activeCode.code)} className="inline-flex items-center gap-1 font-semibold text-indigo-700 hover:text-indigo-900">
+                              <Copy className="h-3.5 w-3.5" /> {copiedL247 === `${activeCode.id}-code` ? '¡Copiado!' : 'Copiar código'}
+                            </button>
+                            <button type="button" onClick={() => copyL247(`${activeCode.id}-link`, link)} className="inline-flex items-center gap-1 font-semibold text-indigo-700 hover:text-indigo-900">
+                              <Link2 className="h-3.5 w-3.5" /> {copiedL247 === `${activeCode.id}-link` ? '¡Copiado!' : 'Copiar enlace'}
+                            </button>
+                          </>
+                        ) : (
+                          <span className="text-slate-500">Sin código — pídele a un CEO/DIRECTIVO que lo active en "Códigos de acceso".</span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* VIEW: EVALUATIONS */}
