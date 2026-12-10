@@ -10,7 +10,7 @@
  * salida se firma con un hash de integridad. Un cálculo hecho en el navegador
  * no sería auditable ni reproducible.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'react-hot-toast';
 import {
   ArrowLeft, AlertTriangle, CheckCircle2, Clock, Loader2, ShieldAlert, Save, Stethoscope,
@@ -180,12 +180,16 @@ export default function AssessmentRunner({ administrationId, onBack, onCompleted
   // visible qué ítem es crítico: eso el clínico SÍ debe saberlo.
   const esHetero = instrument?.modality === 'heteroaplicada';
 
+  // Guard de petición en curso — mismo motivo que ResearchProjectsPanel.tsx.
+  const loadRequestIdRef = useRef(0);
   const load = useCallback(async () => {
+    const requestId = ++loadRequestIdRef.current;
     setLoading(true);
     try {
       const res = await apiFetch(`/api/assessments/administrations/${administrationId}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
+      if (loadRequestIdRef.current !== requestId) return;
       setInstrument(data.instrument);
       setAdministration(data.administration);
       setAnswers(data.administration.responses || {});
@@ -194,7 +198,7 @@ export default function AssessmentRunner({ administrationId, onBack, onCompleted
       console.error('[AssessmentRunner] Error cargando la aplicación:', err);
       toast.error('No se pudo cargar la prueba.');
     } finally {
-      setLoading(false);
+      if (loadRequestIdRef.current === requestId) setLoading(false);
     }
   }, [administrationId]);
 

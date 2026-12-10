@@ -23,6 +23,7 @@ import {
 import { apiFetch, apiPost } from '../lib/apiClient';
 import { useEpsSearch } from '../hooks/useEpsSearch';
 import type { User } from '../types';
+import { ProfileContentBody } from './PortalLoadingSkeleton';
 
 interface MiPerfilPageProps {
   user: User;
@@ -154,19 +155,25 @@ export default function MiPerfilPage({ user, onUserUpdated, onBack }: MiPerfilPa
   const [savingPw, setSavingPw] = useState(false);
   const handleCancelPassword = () => setPw({ currentPassword: '', newPassword: '', confirmPassword: '' });
 
+  // `cancelled` evita que el doble montaje de efectos de StrictMode en
+  // desarrollo (o cualquier remontaje real) pise el formulario que el
+  // usuario ya esté editando con una respuesta vieja que llega tarde.
   useEffect(() => {
+    let cancelled = false;
     Promise.all([
       apiFetch('/api/users/me').then((r) => (r.ok ? r.json() : null)),
       apiFetch('/api/specialties/options').then((r) => (r.ok ? r.json() : [])).catch(() => []),
     ])
       .then(([me, specs]) => {
+        if (cancelled) return;
         if (specs) setSpecialties(specs);
         if (me) {
           setProfile(me);
           setForm(formFromProfile(me));
         }
       })
-      .finally(() => setLoadingProfile(false));
+      .finally(() => { if (!cancelled) setLoadingProfile(false); });
+    return () => { cancelled = true; };
   }, []);
 
   const isProfessional = user.role === 'ESPECIALISTA_B2B' || user.role === 'OPERATIVO' || !!profile?.documentId || !!profile?.professionalCard;
@@ -390,7 +397,7 @@ export default function MiPerfilPage({ user, onUserUpdated, onBack }: MiPerfilPa
         </div>
 
         {loadingProfile ? (
-          <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-slate-300" /></div>
+          <ProfileContentBody />
         ) : (
           // Un solo <div>, no <form> — "Cuenta y seguridad" guarda la
           // contraseña por separado (otro endpoint), y un <form> nativo

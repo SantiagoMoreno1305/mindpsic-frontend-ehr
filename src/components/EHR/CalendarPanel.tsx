@@ -176,6 +176,11 @@ interface CalendarPanelProps {
   // conoce ese concepto a propósito (lo usan tanto el calendario general del
   // admin como el personal del psicólogo, que no necesita filtrar por sí mismo).
   filterSlot?: ReactNode;
+  // Refetch en curso (no la carga inicial del portal, esa ya la bloquea la
+  // pantalla completa de "Cargando entorno seguro…") — p. ej. al re-entrar a
+  // la pestaña o recibir un evento de cita nueva. Solo tapa la grilla del
+  // calendario con un skeleton; el header/filtros siguen interactivos.
+  loading?: boolean;
 }
 
 export default function CalendarPanel({
@@ -188,6 +193,7 @@ export default function CalendarPanel({
   onNewAppointment,
   onViewPatientProfile,
   filterSlot,
+  loading,
 }: CalendarPanelProps) {
   const today = new Date();
 
@@ -275,16 +281,72 @@ export default function CalendarPanel({
       )}
 
       <div className="mt-4">
-        {view === 'month' && (
-          <MonthView currentDate={currentDate} appts={sorted} today={today} onSelectDay={(d) => { setCurrentDate(d); setView('day'); }} />
-        )}
-        {view === 'week' && (
-          <WeekView currentDate={currentDate} appts={sorted} today={today} onSelectAppointment={onSelectAppointment} onViewPatientProfile={onViewPatientProfile} />
-        )}
-        {view === 'day' && (
-          <DayView date={currentDate} appts={sorted} onSelectAppointment={onSelectAppointment} onViewPatientProfile={onViewPatientProfile} />
+        {loading ? (
+          <CalendarSkeleton view={view} />
+        ) : (
+          <>
+            {view === 'month' && (
+              <MonthView currentDate={currentDate} appts={sorted} today={today} onSelectDay={(d) => { setCurrentDate(d); setView('day'); }} />
+            )}
+            {view === 'week' && (
+              <WeekView currentDate={currentDate} appts={sorted} today={today} onSelectAppointment={onSelectAppointment} onViewPatientProfile={onViewPatientProfile} />
+            )}
+            {view === 'day' && (
+              <DayView date={currentDate} appts={sorted} onSelectAppointment={onSelectAppointment} onViewPatientProfile={onViewPatientProfile} />
+            )}
+          </>
         )}
       </div>
+    </div>
+  );
+}
+
+/* ---------------- Skeleton (refetch en curso) ---------------- */
+
+function CalendarSkeleton({ view }: { view: CalendarView }) {
+  if (view === 'month') {
+    return (
+      <div className="overflow-hidden rounded-xl border border-slate-200">
+        <div className="grid grid-cols-7 border-b border-slate-200 bg-toast-50">
+          {WEEKDAYS.map((w) => (
+            <div key={w} className="px-2 py-2 text-center text-[11px] font-semibold uppercase tracking-wider text-charcoal-400">
+              {w}
+            </div>
+          ))}
+        </div>
+        <div className="grid grid-cols-7">
+          {Array.from({ length: 35 }, (_, i) => (
+            <div key={i} className="min-h-24 animate-pulse border-b border-r border-slate-200 p-1.5 last:border-r-0">
+              <div className="h-6 w-6 rounded-full bg-slate-200" />
+              <div className="mt-2 h-2.5 w-3/4 rounded bg-slate-100" />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+  if (view === 'week') {
+    return (
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-7">
+        {Array.from({ length: 7 }, (_, i) => (
+          <div key={i} className="rounded-xl border border-slate-200">
+            <div className="animate-pulse border-b border-slate-200 px-2 py-2">
+              <div className="mx-auto h-2 w-8 rounded bg-slate-100" />
+              <div className="mx-auto mt-1.5 h-6 w-6 rounded-full bg-slate-200" />
+            </div>
+            <div className="flex min-h-24 flex-col gap-1.5 p-2">
+              <div className="h-8 animate-pulse rounded-lg bg-slate-100" />
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-2">
+      {Array.from({ length: 4 }, (_, i) => (
+        <div key={i} className="h-16 animate-pulse rounded-xl border border-slate-200 bg-slate-50" />
+      ))}
     </div>
   );
 }

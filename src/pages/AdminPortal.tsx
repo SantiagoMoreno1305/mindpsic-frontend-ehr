@@ -36,7 +36,8 @@ import CalendarPanel, {
   CalendarFilterGroup,
   CalendarFilterSelect,
 } from '../components/EHR/CalendarPanel';
-import { apiFetch, getApiBase } from '../lib/apiClient';
+import { apiFetch, getApiBase, APPOINTMENTS_CHANGED_EVENT } from '../lib/apiClient';
+import PortalLoadingSkeleton, { type SkeletonView } from '../components/PortalLoadingSkeleton';
 import {
   PsychologistPerformance,
   ClinicalFile,
@@ -94,6 +95,33 @@ import {
 
 type AdminTab = 'metrics' | 'video_admin' | 'advanced_docs' | 'patients' | 'clinical_history' | 'evaluations' | 'equipo' | 'convenios' | 'access_codes' | 'tariffs' | 'research_projects' | 'approvals' | 'billing_rips' | 'chat' | 'mi_perfil' | 'mi_plan' | 'satisfaction';
 
+// Esqueleto de carga (recarga completa, F5/Ctrl+R) por pestaña — agrupado
+// por FORMA de layout, no una variante por cada una de las 17 pestañas (ver
+// PortalLoadingSkeleton.tsx).
+const ADMIN_TAB_SKELETON_VIEW: Record<AdminTab, SkeletonView> = {
+  metrics: 'calendar-dashboard',
+  video_admin: 'table',
+  advanced_docs: 'documents',
+  patients: 'table',
+  // No es un layout split: al recargar, clinical_history siempre arranca sin
+  // paciente seleccionado (ClinicalRecordsPanel, un listado — el split de
+  // ClinicalPatientChart solo aparece tras elegir un paciente, un estado que
+  // no sobrevive un F5 — ver AdminPortal.tsx activeTab==='clinical_history').
+  clinical_history: 'table',
+  evaluations: 'table',
+  equipo: 'table',
+  convenios: 'table',
+  access_codes: 'sidebar-only',
+  tariffs: 'table',
+  research_projects: 'table',
+  approvals: 'sidebar-only',
+  billing_rips: 'table',
+  chat: 'chat',
+  mi_perfil: 'profile',
+  mi_plan: 'plan',
+  satisfaction: 'satisfaction',
+};
+
 interface AdminPortalProps {
   navRequest?: { target: 'home' | 'profile'; n: number };
   onUserUpdated?: (user: User) => void;
@@ -149,7 +177,7 @@ export default function AdminPortal({ navRequest, onUserUpdated }: AdminPortalPr
   // Extracción del token de localStorage y consumo de hooks reales
   // IMPORTANT: Hooks MUST be called unconditionally at the top level — Rules of Hooks
   const token = localStorage.getItem('mind_token');
-  const { appointments: realAppointments, loading: apptsLoading, refetch: refetchAppointments } = useAppointments(token);
+  const { appointments: realAppointments, loading: apptsLoading, refreshing: apptsRefreshing, refetch: refetchAppointments } = useAppointments(token);
   const { unreadCount: globalUnreadCount } = useGlobalChat();
 
   // ── Calendario general del tenant (Consola de Alertas) ─────────────────
@@ -1282,12 +1310,18 @@ export default function AdminPortal({ navRequest, onUserUpdated }: AdminPortalPr
   // `useAppointments` solo trae una vez al montar este portal — una cita
   // agendada desde otro flujo (p. ej. el modal de Pacientes, que refresca su
   // propia lista pero no esta) se quedaba invisible aquí hasta refrescar la
-  // página entera. Se refresca sola cada vez que se entra a esta pestaña
-  // (hallazgo 2026-12-09, pedido de Oscar).
+  // página entera. Antes esto se resolvía refrescando a ciegas cada vez que
+  // se entraba a la pestaña (hallazgo 2026-12-09) — eso recargaba TODO el
+  // portal aunque no hubiera pasado nada. Ahora se escucha el evento que
+  // dispara DelegatedAppointmentModal justo al crear/editar una cita
+  // (único lugar del frontend donde eso pasa) y se refresca solo entonces,
+  // en segundo plano (ver `apptsRefreshing` / skeleton de CalendarPanel).
   useEffect(() => {
-    if (activeTab === 'metrics') refetchAppointments();
+    const handleAppointmentsChanged = () => refetchAppointments();
+    window.addEventListener(APPOINTMENTS_CHANGED_EVENT, handleAppointmentsChanged);
+    return () => window.removeEventListener(APPOINTMENTS_CHANGED_EVENT, handleAppointmentsChanged);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab]);
+  }, []);
 
   const DASH_RIPS_PAGE_SIZE = 10;
   const [dashRipsPage, setDashRipsPage] = useState(1);
@@ -1681,14 +1715,16 @@ export default function AdminPortal({ navRequest, onUserUpdated }: AdminPortalPr
   };
 
 
-  // Estado de carga / guardia defensiva
+  // Estado de carga / guardia defensiva — apptsLoading solo cubre la carga
+  // INICIAL de citas (ver useAppointments). Un refetch posterior (p. ej. al
+  // reentrar a "Tablero Gerencial") usa apptsRefreshing y NO debe tumbar todo
+  // el portal; el propio CalendarPanel muestra su skeleton con ese flag.
   if (authLoading || apptsLoading) {
     return (
-      <div className="flex items-center justify-center h-screen bg-slate-50">
-        <p className="text-lg text-stone-600 font-semibold animate-pulse">
-          Cargando entorno seguro…
-        </p>
-      </div>
+      <PortalLoadingSkeleton
+        sidebarTone="slate"
+        view={ADMIN_TAB_SKELETON_VIEW[activeTab] || 'generic'}
+      />
     );
   }
 
@@ -2369,6 +2405,7 @@ export default function AdminPortal({ navRequest, onUserUpdated }: AdminPortalPr
             {/* CALENDARIO GENERAL DEL TENANT — agendamiento de pacientes y convenios */}
             <CalendarPanel
               appointments={calendarAppointments as CalendarAppointment[]}
+              loading={apptsRefreshing}
               view={calendarView}
               setView={setCalendarView}
               currentDate={calendarDate}
@@ -2577,7 +2614,7 @@ export default function AdminPortal({ navRequest, onUserUpdated }: AdminPortalPr
                 </div>
 
                 <div className="space-y-2 max-h-[280px] overflow-y-auto pr-1">
-                  {apptsLoading ? (
+                  {apptsRefreshing ? (
                     <div className="text-center text-slate-500 text-xs py-10 animate-pulse font-semibold">
                       Cargando consultas desde el servidor...
                     </div>
@@ -2669,7 +2706,7 @@ export default function AdminPortal({ navRequest, onUserUpdated }: AdminPortalPr
                 </div>
 
                 <div className="space-y-2 max-h-[280px] overflow-y-auto pr-1">
-                  {apptsLoading ? (
+                  {apptsRefreshing ? (
                     <div className="text-center text-slate-500 text-xs py-10 animate-pulse font-semibold">
                       Cargando consultas desde el servidor...
                     </div>

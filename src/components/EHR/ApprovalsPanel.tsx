@@ -16,9 +16,10 @@
  *   GET  /api/session-changes/inbox
  *   POST /api/session-changes/:id/reject
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Inbox, Ban, Check, Clock, X, Loader2, Plus, Minus } from 'lucide-react';
 import { apiFetch } from '../../lib/apiClient';
+import { TableBody } from '../PortalLoadingSkeleton';
 
 interface ChangeRequest {
   id: string;
@@ -98,13 +99,18 @@ export default function ApprovalsPanel() {
   const [rejectReason, setRejectReason] = useState('');
   const [rejecting, setRejecting] = useState(false);
 
+  // Guard de petición en curso — mismo motivo que ResearchProjectsPanel.tsx
+  // (ver su comentario): sin esto, el doble montaje de efectos de StrictMode
+  // en desarrollo dispara dos fetch seguidos y se ve como un "doble reload".
+  const fetchInboxRequestIdRef = useRef(0);
   const fetchInbox = () => {
+    const requestId = ++fetchInboxRequestIdRef.current;
     setLoading(true);
     apiFetch('/api/session-changes/inbox')
       .then((res) => (res.ok ? res.json() : []))
-      .then((data) => setRequests(Array.isArray(data) ? data : []))
-      .catch(() => setError('No se pudo cargar la bandeja de aprobaciones.'))
-      .finally(() => setLoading(false));
+      .then((data) => { if (fetchInboxRequestIdRef.current === requestId) setRequests(Array.isArray(data) ? data : []); })
+      .catch(() => { if (fetchInboxRequestIdRef.current === requestId) setError('No se pudo cargar la bandeja de aprobaciones.'); })
+      .finally(() => { if (fetchInboxRequestIdRef.current === requestId) setLoading(false); });
   };
 
   useEffect(() => {
@@ -151,7 +157,7 @@ export default function ApprovalsPanel() {
       {error && <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700">{error}</p>}
 
       {loading ? (
-        <div className="flex items-center justify-center py-16 text-slate-400"><Loader2 className="h-5 w-5 animate-spin" /></div>
+        <TableBody />
       ) : (
         <>
           <div>

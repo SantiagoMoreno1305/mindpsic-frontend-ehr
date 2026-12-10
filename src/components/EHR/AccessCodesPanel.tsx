@@ -28,6 +28,7 @@ import { createPortal } from 'react-dom';
 import { KeyRound, Plus, X, Copy, Check, Loader2, Ban, Building2, ClipboardList, BellRing, Pencil, MoreVertical, Users } from 'lucide-react';
 import { apiFetch } from '../../lib/apiClient';
 import { useCompanies } from '../../hooks/useCompanies';
+import { TableBody } from '../PortalLoadingSkeleton';
 import { LugarAplicacionFields, camposDeLugar, etiquetaDeLugar, lineasDeLugar, textoDeLugar, type LugarTipo } from './LugarAplicacionFields';
 
 interface InstrumentOption {
@@ -281,13 +282,20 @@ export default function AccessCodesPanel({ canCreate = true }: { canCreate?: boo
   const [savingUses, setSavingUses] = useState(false);
   const [editUsesError, setEditUsesError] = useState<string | null>(null);
 
+  // Guard de petición en curso — mismo motivo que ResearchProjectsPanel.tsx
+  // (ver su comentario): sin esto, el doble montaje de efectos de StrictMode
+  // en desarrollo dispara dos fetch seguidos y el que responde primero apaga
+  // el spinner de contenido un instante antes de que el segundo lo prenda de
+  // nuevo — se ve como un "doble reload".
+  const fetchCodesRequestIdRef = useRef(0);
   const fetchCodes = () => {
+    const requestId = ++fetchCodesRequestIdRef.current;
     setLoading(true);
     apiFetch('/api/access-codes')
       .then((res) => (res.ok ? res.json() : []))
-      .then((data) => setCodes(Array.isArray(data) ? data : []))
-      .catch(() => setError('No se pudieron cargar los códigos de acceso.'))
-      .finally(() => setLoading(false));
+      .then((data) => { if (fetchCodesRequestIdRef.current === requestId) setCodes(Array.isArray(data) ? data : []); })
+      .catch(() => { if (fetchCodesRequestIdRef.current === requestId) setError('No se pudieron cargar los códigos de acceso.'); })
+      .finally(() => { if (fetchCodesRequestIdRef.current === requestId) setLoading(false); });
   };
 
   useEffect(() => {
@@ -519,9 +527,7 @@ export default function AccessCodesPanel({ canCreate = true }: { canCreate?: boo
       {error && <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700">{error}</p>}
 
       {loading ? (
-        <div className="flex items-center justify-center py-16 text-slate-400">
-          <Loader2 className="h-5 w-5 animate-spin" />
-        </div>
+        <TableBody />
       ) : codes.length === 0 ? (
         <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 py-14 text-center">
           <KeyRound className="mx-auto h-8 w-8 text-slate-300" />

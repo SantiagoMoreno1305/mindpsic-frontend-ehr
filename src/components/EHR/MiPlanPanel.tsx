@@ -21,6 +21,7 @@
 import { useEffect, useState } from 'react';
 import { ShieldCheck, Users, UserCheck, Sparkles, AlertTriangle } from 'lucide-react';
 import { apiFetch } from '../../lib/apiClient';
+import { PlanBody } from '../PortalLoadingSkeleton';
 
 interface SeatUser {
   id: string;
@@ -134,7 +135,7 @@ export default function MiPlanPanel() {
   }, []);
 
   if (loading) {
-    return <div className="mx-auto max-w-3xl p-10 text-center text-sm text-slate-400">Cargando tu plan…</div>;
+    return <PlanBody />;
   }
 
   if (error || !data) {

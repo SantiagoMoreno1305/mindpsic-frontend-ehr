@@ -30,6 +30,7 @@ import { FlaskConical, Plus, Loader2, ChevronDown, ChevronRight, Send, BarChart3
 import { apiFetch } from '../../lib/apiClient';
 import { useCompanies } from '../../hooks/useCompanies';
 import { LugarAplicacionFields, camposDeLugar, type LugarTipo } from './LugarAplicacionFields';
+import { TableBody } from '../PortalLoadingSkeleton';
 
 interface InstrumentOption {
   id: string;
@@ -313,7 +314,16 @@ export default function ResearchProjectsPanel({ canManage }: { canManage: boolea
   const [codeLugarTipo, setCodeLugarTipo] = useState<LugarTipo | ''>('');
   const [codeLugarTexto, setCodeLugarTexto] = useState('');
 
+  // Guard de petición en curso — sin esto, el doble montaje de efectos de
+  // StrictMode en desarrollo (y cualquier remontaje real) disparaba DOS
+  // fetch seguidos; como el render de loading reemplaza TODO el panel por
+  // un spinner (ver `if (loading) return <Loader2 .../>` más abajo), la
+  // primera respuesta en llegar apagaba el spinner un instante y la segunda
+  // lo quedaba prendido de nuevo — se veía como un "doble reload". Con el
+  // id de petición, solo la ÚLTIMA que se disparó puede tocar el estado.
+  const loadRequestIdRef = useRef(0);
   const load = () => {
+    const requestId = ++loadRequestIdRef.current;
     setLoading(true);
     setLoadError(null);
     apiFetch(`/api/research-projects${showArchived ? '?archived=true' : ''}`)
@@ -324,9 +334,9 @@ export default function ResearchProjectsPanel({ canManage }: { canManage: boolea
           ? 'Tu clínica no tiene habilitados los proyectos de investigación — contacta a MindPsic para activarlos.'
           : (body.error || 'No se pudieron cargar los proyectos.'));
       })
-      .then((data) => setProjects(data.projects || []))
-      .catch((e) => { setProjects([]); setLoadError((e as Error).message); })
-      .finally(() => setLoading(false));
+      .then((data) => { if (loadRequestIdRef.current === requestId) setProjects(data.projects || []); })
+      .catch((e) => { if (loadRequestIdRef.current === requestId) { setProjects([]); setLoadError((e as Error).message); } })
+      .finally(() => { if (loadRequestIdRef.current === requestId) setLoading(false); });
   };
 
   // Recarga al cambiar entre "activos" y "archivados" — son dos listas
@@ -681,7 +691,7 @@ export default function ResearchProjectsPanel({ canManage }: { canManage: boolea
   };
 
   if (loading) {
-    return <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-toast-500" /></div>;
+    return <TableBody />;
   }
 
   return (

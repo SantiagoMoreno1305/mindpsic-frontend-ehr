@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'react-hot-toast';
 import { UploadCloud, FileText, Loader2, Eye, Download } from 'lucide-react';
 import { getApiBase } from '../../lib/apiClient';
@@ -51,6 +51,8 @@ export default function ClinicalAttachments({ patientId }: { patientId: string }
   const [documents, setDocuments] = useState<ClinicalDocumentEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
+  // Guard de petición en curso — mismo motivo que ResearchProjectsPanel.tsx.
+  const fetchDocumentsRequestIdRef = useRef(0);
 
   useEffect(() => {
     fetchDocuments();
@@ -58,6 +60,7 @@ export default function ClinicalAttachments({ patientId }: { patientId: string }
   }, [patientId]);
 
   const fetchDocuments = async () => {
+    const requestId = ++fetchDocumentsRequestIdRef.current;
     setLoading(true);
     try {
       const token = localStorage.getItem('mind_token');
@@ -70,12 +73,12 @@ export default function ClinicalAttachments({ patientId }: { patientId: string }
       });
       if (res.ok) {
         const data = await res.json();
-        if (Array.isArray(data)) setDocuments(data);
+        if (fetchDocumentsRequestIdRef.current === requestId && Array.isArray(data)) setDocuments(data);
       }
     } catch (error) {
       console.error('Error fetching documents:', error);
     } finally {
-      setLoading(false);
+      if (fetchDocumentsRequestIdRef.current === requestId) setLoading(false);
     }
   };
 
