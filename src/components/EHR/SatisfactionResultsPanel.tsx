@@ -14,6 +14,7 @@
 import { useEffect, useState } from 'react';
 import { Star, Users, MessageSquare, Clock } from 'lucide-react';
 import { apiFetch } from '../../lib/apiClient';
+import { SatisfactionBody } from '../PortalLoadingSkeleton';
 
 interface PorPsicologo {
   nombre: string;
@@ -97,7 +98,7 @@ export default function SatisfactionResultsPanel() {
   }, []);
 
   if (loading) {
-    return <div className="mx-auto max-w-5xl p-10 text-center text-sm text-slate-400">Cargando resultados…</div>;
+    return <SatisfactionBody />;
   }
 
   if (error || !data) {

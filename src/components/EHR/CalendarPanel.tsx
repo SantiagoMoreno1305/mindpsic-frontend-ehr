@@ -4,7 +4,8 @@
  * Panel de agendamiento (Día / Semana / Mes) del portal de psicólogos.
  * Tema claro institucional (toast + charcoal), consistente con el resto de ehr.
  */
-import { useMemo, type ComponentType, type ReactNode } from 'react';
+import { useMemo, useState, type ComponentType, type ReactNode } from 'react';
+import { toast } from 'react-hot-toast';
 import {
   ChevronLeft,
   ChevronRight,
@@ -15,7 +16,9 @@ import {
   CalendarDays,
   User2,
   UserRound,
+  Send,
 } from 'lucide-react';
+import { apiFetch } from '../../lib/apiClient';
 
 export type CalendarView = 'day' | 'week' | 'month';
 
@@ -173,6 +176,11 @@ interface CalendarPanelProps {
   // conoce ese concepto a propósito (lo usan tanto el calendario general del
   // admin como el personal del psicólogo, que no necesita filtrar por sí mismo).
   filterSlot?: ReactNode;
+  // Refetch en curso (no la carga inicial del portal, esa ya la bloquea la
+  // pantalla completa de "Cargando entorno seguro…") — p. ej. al re-entrar a
+  // la pestaña o recibir un evento de cita nueva. Solo tapa la grilla del
+  // calendario con un skeleton; el header/filtros siguen interactivos.
+  loading?: boolean;
 }
 
 export default function CalendarPanel({
@@ -185,6 +193,7 @@ export default function CalendarPanel({
   onNewAppointment,
   onViewPatientProfile,
   filterSlot,
+  loading,
 }: CalendarPanelProps) {
   const today = new Date();
 
@@ -272,16 +281,72 @@ export default function CalendarPanel({
       )}
 
       <div className="mt-4">
-        {view === 'month' && (
-          <MonthView currentDate={currentDate} appts={sorted} today={today} onSelectDay={(d) => { setCurrentDate(d); setView('day'); }} />
-        )}
-        {view === 'week' && (
-          <WeekView currentDate={currentDate} appts={sorted} today={today} onSelectAppointment={onSelectAppointment} onViewPatientProfile={onViewPatientProfile} />
-        )}
-        {view === 'day' && (
-          <DayView date={currentDate} appts={sorted} onSelectAppointment={onSelectAppointment} onViewPatientProfile={onViewPatientProfile} />
+        {loading ? (
+          <CalendarSkeleton view={view} />
+        ) : (
+          <>
+            {view === 'month' && (
+              <MonthView currentDate={currentDate} appts={sorted} today={today} onSelectDay={(d) => { setCurrentDate(d); setView('day'); }} />
+            )}
+            {view === 'week' && (
+              <WeekView currentDate={currentDate} appts={sorted} today={today} onSelectAppointment={onSelectAppointment} onViewPatientProfile={onViewPatientProfile} />
+            )}
+            {view === 'day' && (
+              <DayView date={currentDate} appts={sorted} onSelectAppointment={onSelectAppointment} onViewPatientProfile={onViewPatientProfile} />
+            )}
+          </>
         )}
       </div>
+    </div>
+  );
+}
+
+/* ---------------- Skeleton (refetch en curso) ---------------- */
+
+function CalendarSkeleton({ view }: { view: CalendarView }) {
+  if (view === 'month') {
+    return (
+      <div className="overflow-hidden rounded-xl border border-slate-200">
+        <div className="grid grid-cols-7 border-b border-slate-200 bg-toast-50">
+          {WEEKDAYS.map((w) => (
+            <div key={w} className="px-2 py-2 text-center text-[11px] font-semibold uppercase tracking-wider text-charcoal-400">
+              {w}
+            </div>
+          ))}
+        </div>
+        <div className="grid grid-cols-7">
+          {Array.from({ length: 35 }, (_, i) => (
+            <div key={i} className="min-h-24 animate-pulse border-b border-r border-slate-200 p-1.5 last:border-r-0">
+              <div className="h-6 w-6 rounded-full bg-slate-200" />
+              <div className="mt-2 h-2.5 w-3/4 rounded bg-slate-100" />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+  if (view === 'week') {
+    return (
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-7">
+        {Array.from({ length: 7 }, (_, i) => (
+          <div key={i} className="rounded-xl border border-slate-200">
+            <div className="animate-pulse border-b border-slate-200 px-2 py-2">
+              <div className="mx-auto h-2 w-8 rounded bg-slate-100" />
+              <div className="mx-auto mt-1.5 h-6 w-6 rounded-full bg-slate-200" />
+            </div>
+            <div className="flex min-h-24 flex-col gap-1.5 p-2">
+              <div className="h-8 animate-pulse rounded-lg bg-slate-100" />
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-2">
+      {Array.from({ length: 4 }, (_, i) => (
+        <div key={i} className="h-16 animate-pulse rounded-xl border border-slate-200 bg-slate-50" />
+      ))}
     </div>
   );
 }
@@ -461,6 +526,33 @@ function StatusChip({ status }: { status: string }) {
 
 function ApptCard({ a, compact, onClick, onViewProfile }: { a: CalendarAppointment; compact?: boolean; onClick: () => void; onViewProfile?: () => void }) {
   const isVirtual = a.modalidad === 'Virtual' || a.modalidad === 'VIRTUAL';
+  const [copyingLink, setCopyingLink] = useState(false);
+
+  // Copia al portapapeles el link de un solo uso de la sala privada de esta
+  // cita (decisión 2026-12-09, pedido de Oscar) — para cuando quien agenda ya
+  // está hablando con el paciente por otro canal (llamada, WhatsApp personal)
+  // y solo necesita pegarle el enlace ahí, sin pasar por el envío automático
+  // de "Reenviar link". El link nunca se construye en el frontend: se pide al
+  // backend (ver getAppointmentVideoRoomLink) cada vez, porque es un JWT con
+  // vigencia hasta que cierre la ventana de la cita.
+  async function copySessionLink(e: React.MouseEvent) {
+    e.stopPropagation();
+    setCopyingLink(true);
+    try {
+      const res = await apiFetch(`/api/appointments/${a.id}/video-session/room-link`);
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data?.error || 'No se pudo obtener el link de la sesión.');
+        return;
+      }
+      await navigator.clipboard.writeText(data.link);
+      toast.success('Link de sesión copiado.');
+    } catch {
+      toast.error('No se pudo contactar el servidor.');
+    } finally {
+      setCopyingLink(false);
+    }
+  }
 
   // Ir al perfil del paciente sin abrir la tarjeta (decisión 2026-10-29) —
   // stopPropagation para que el clic en el ícono no dispare también el
@@ -480,10 +572,28 @@ function ApptCard({ a, compact, onClick, onViewProfile }: { a: CalendarAppointme
     </button>
   );
 
+  const copyLinkButton = isVirtual && (
+    <button
+      type="button"
+      onClick={copySessionLink}
+      disabled={copyingLink}
+      title="Copiar link de sesión"
+      className="shrink-0 inline-flex items-center gap-1 rounded-lg p-1.5 text-toast-500 transition-colors hover:bg-toast-50 hover:text-toast-600 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      <Send className="h-4 w-4" />
+      {!compact && <span className="text-xs font-semibold">{copyingLink ? 'Copiando…' : 'Copiar link de sesión'}</span>}
+    </button>
+  );
+
   if (compact) {
     return (
       <div onClick={onClick} className="relative flex cursor-pointer flex-col gap-1.5 overflow-hidden rounded-lg border border-slate-200 bg-white p-2 transition-colors hover:bg-toast-50/60 hover:border-toast-200">
-        {viewProfileButton && <div className="absolute right-1 top-1">{viewProfileButton}</div>}
+        {(viewProfileButton || copyLinkButton) && (
+          <div className="absolute right-1 top-1 flex items-center gap-0.5">
+            {copyLinkButton}
+            {viewProfileButton}
+          </div>
+        )}
         <span className="flex items-center gap-1 text-xs font-semibold text-charcoal-900">
           <Clock className="h-3.5 w-3.5 shrink-0 text-charcoal-400" />
           {fmtTime(a.appDate)}
@@ -520,7 +630,10 @@ function ApptCard({ a, compact, onClick, onViewProfile }: { a: CalendarAppointme
           </p>
         )}
       </div>
-      {viewProfileButton}
+      <div className="flex shrink-0 items-center gap-1">
+        {copyLinkButton}
+        {viewProfileButton}
+      </div>
     </div>
   );
 }

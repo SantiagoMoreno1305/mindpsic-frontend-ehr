@@ -18,7 +18,7 @@
 import { useState, useEffect, useRef, FormEvent } from 'react';
 import { toast } from 'react-hot-toast';
 import { X, Plus, Pencil, Video, Building2, CalendarClock, LockKeyhole, CircleCheck, CircleAlert, Loader2, User, UserRound, Info, Send, ChevronUp, ChevronDown } from 'lucide-react';
-import { apiFetch, getApiBase } from '../lib/apiClient';
+import { apiFetch, getApiBase, APPOINTMENTS_CHANGED_EVENT } from '../lib/apiClient';
 import { esCitaInactiva, ocupaHorario, ESTADO_POR_REAGENDAR } from '../lib/appointmentStatus';
 import { getCompaniesCached, type CompanyRecord } from '../hooks/useCompanies';
 import PsychologistAvailabilityGrid, { APPOINTMENT_DURATION_MINUTES, formatSlotTime, slotConflicts } from './PsychologistAvailabilityGrid';
@@ -166,6 +166,15 @@ function onlyLetters(value: string): string {
   return value.replace(/[^a-zA-ZÁÉÍÓÚÜÑáéíóúüñ\s-]/g, '');
 }
 
+// El backend guarda/devuelve la modalidad como enum Prisma en mayúsculas
+// ("VIRTUAL" | "PRESENCIAL" — ver AppointmentModality en schema.prisma), pero
+// este formulario la maneja como 'Virtual' | 'Presencial'. Sin normalizar,
+// precargar una cita existente (initialData.modality = "VIRTUAL") no calzaba
+// con ninguno de los dos radios y ninguno quedaba marcado.
+function normalizeModality(value: unknown): 'Virtual' | 'Presencial' {
+  return String(value || '').toUpperCase() === 'PRESENCIAL' ? 'Presencial' : 'Virtual';
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Caché de los catálogos que alimentan los selectores del modal.
 //
@@ -301,23 +310,64 @@ export default function DelegatedAppointmentModal({
   const [savingAgreementType, setSavingAgreementType] = useState(false);
   const [isLoadingData, setIsLoadingData] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // Reenviar el link real de la sesión (Email/WhatsApp) para cuando el
+  // paciente lo perdió o lo pide de última hora. Pega contra la cita EXACTA
+  // (initialData.id), no contra "la próxima vigente del paciente" (así era
+  // el endpoint que reusaba /api/appointments/patients/:id/resend-confirmation
+  // -- si el paciente tenía otra sesión más próxima, reenviaba la fecha/hora
+  // equivocada, no la que estaba abierta en este modal — hallazgo 2026-12-09,
+  // reportado por Oscar). Nunca se arma ni se muestra el link acá: es un JWT
+  // de acceso de un solo destinatario (ver buildVideoSessionLink en el
+  // backend), así que solo tiene sentido reenviarlo por los canales ya
+  // validados del paciente, no copiarlo a mano.
+  const [resendingLinkIndex, setResendingLinkIndex] = useState<number | null>(null);
+  async function resendSessionLink() {
+    if (!initialData?.id) return;
+    setResendingLinkIndex(0);
+    try {
+      const res = await apiFetch(`/api/appointments/${initialData.id}/resend-confirmation`, { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data?.error || 'No se pudo reenviar el link de la sesión.');
+        return;
+      }
+      const destino = [data.sentTo?.email, data.sentTo?.phone].filter(Boolean).join(' / ');
+      const sentDate = data.appointment?.date ? new Date(data.appointment.date) : null;
+      const sentDateLabel = sentDate && !Number.isNaN(sentDate.getTime())
+        ? ` (${formatScheduleDate(sentDate.toISOString(), true)} · ${data.appointment.timeSlot || formatSlotTime(sentDate.toISOString())})`
+        : '';
+      toast.success(destino ? `Link reenviado a ${destino}${sentDateLabel}.` : `Link reenviado${sentDateLabel}.`);
+    } catch {
+      toast.error('No se pudo contactar el servidor.');
+    } finally {
+      setResendingLinkIndex(null);
+    }
+  }
   const isEditingAppointment = !!initialData?.id;
-  // Una cita ya atendida/cancelada, o cuya fecha ya pasó, no se puede
-  // reprogramar — es un registro cerrado o vencido. El backend también lo
-  // valida (defensa en profundidad); esto es para no dejar ni intentar.
+  // Una cita ya atendida/cancelada, o cuya VENTANA completa de sesión ya
+  // cerró, no se puede reprogramar — es un registro cerrado o vencido. El
+  // backend también lo valida (defensa en profundidad); esto es para no
+  // dejar ni intentar. Comparar contra el instante exacto de inicio (en vez
+  // de contra el cierre de la ventana) bloqueaba de más: una cita de las
+  // 3:10pm quedaba "vencida" desde las 3:10:01pm, aunque el paciente avisara
+  // a las 3:22pm que no alcanzaba a llegar y pidiera moverla a las 3:30pm —
+  // mismo criterio de "caso extremo" que ya usa el submit y el backend
+  // (yaVencio), ver DelegatedAppointmentModal handleSubmit y
+  // appointment.controller.js (hallazgo 2026-12-09, pedido de Oscar).
   const isLockedForReschedule = isEditingAppointment && !!initialData && (
     initialData.status === 'Atendida' ||
     esCitaInactiva(initialData.status) ||
     // 'Por reagendar' se puede reprogramar aunque su fecha ya pasó: esa
     // fecha nunca fue válida (el nuevo tratante ya la tenía ocupada).
-    (initialData.status !== ESTADO_POR_REAGENDAR && !!initialData.date && new Date(initialData.date).getTime() < Date.now())
+    (initialData.status !== ESTADO_POR_REAGENDAR && !!initialData.date
+      && new Date(initialData.date).getTime() + APPOINTMENT_DURATION_MINUTES * 60_000 < Date.now())
   );
   const lockedRescheduleReason = !isLockedForReschedule ? null
     : initialData.status === 'Atendida' ? 'Esta cita ya fue atendida — no se puede reprogramar.'
     : initialData.status === 'Cancelada' ? 'Esta cita fue cancelada — no se puede reprogramar.'
     : initialData.status === 'Anulada' ? 'Esta cita fue anulada — no se puede reprogramar.'
     : initialData.status === 'Reasignada' ? 'Esta cita se reasignó a otro profesional — no se puede reprogramar.'
-    : 'La fecha y hora de esta cita ya pasaron — no se puede reprogramar.';
+    : 'Esta cita ya cerró su ventana de atención (pasaron más de 45 min) — no se puede reprogramar.';
 
   // ── Buscador de paciente (autocomplete, no listado completo) ───────────
   // El universo de pacientes de un tenant puede ser enorme — se busca bajo
@@ -470,7 +520,7 @@ export default function DelegatedAppointmentModal({
     dateTime: initialData?.date ? new Date(initialData.date).toISOString().slice(0, 16) : '',
     timeSlot: initialData?.timeSlot || '',
     appointmentType: initialData?.appointmentType || 'clinico',
-    modality: initialData?.modality || ('Virtual' as 'Virtual' | 'Presencial'),
+    modality: normalizeModality(initialData?.modality),
     location: initialData?.location || '',
     notes: initialData?.notes || '',
     corporateClient: initialData?.corporateClient || '',
@@ -578,7 +628,7 @@ export default function DelegatedAppointmentModal({
         dateTime: initialDateTime,
         timeSlot: initialData.timeSlot || '',
         appointmentType: initialData.appointmentType || 'clinico',
-        modality: initialData.modality || ('Virtual' as 'Virtual' | 'Presencial'),
+        modality: normalizeModality(initialData.modality),
         location: initialData.location || '',
         notes: initialData.notes || '',
         corporateClient: initialData.corporateClient || '',
@@ -899,7 +949,17 @@ export default function DelegatedAppointmentModal({
         const dateChanged = form.dateTime !== originalDateTimeRef.current;
         const originalUserId = initialData.psychologist?.id || initialData.userId || '';
         const originalSpecialtyId = initialData.specialtyId || '';
-        const otherFieldsChanged = form.userId !== originalUserId || form.specialtyId !== originalSpecialtyId;
+        // La modalidad y la ubicación se comparaban nunca — el radio
+        // Telepsicología/Presencial se podía cambiar en pantalla, pero el
+        // payload de abajo no los mandaba: el cambio se perdía en silencio y
+        // encima, si era el ÚNICO cambio, ni siquiera se detectaba como "algo
+        // cambió" (hallazgo 2026-12-09, reportado por Oscar: un paciente que
+        // pasaba de Presencial a Virtual a mitad de tratamiento no se podía
+        // editar ni avisar).
+        const originalModality = normalizeModality(initialData.modality);
+        const originalLocationId = initialData.locationId || '';
+        const modalityChanged = form.modality !== originalModality || form.locationId !== originalLocationId;
+        const otherFieldsChanged = form.userId !== originalUserId || form.specialtyId !== originalSpecialtyId || modalityChanged;
 
         // Nada cambió — no tiene sentido pegarle al backend ni mucho menos
         // marcarla como "Reprogramada" cuando la fecha sigue siendo la misma.
@@ -932,6 +992,8 @@ export default function DelegatedAppointmentModal({
           userId:          form.userId,
           specialtyId:     form.specialtyId || null,
           agreementType:   form.agreementType || null,
+          modality:        form.modality,
+          locationId:      form.modality === 'Presencial' ? (form.locationId || null) : null,
         };
         // Solo es una "reprogramación" real si la fecha/hora efectivamente
         // cambió — si solo se ajustó el especialista/especialidad, se guarda
@@ -948,6 +1010,7 @@ export default function DelegatedAppointmentModal({
           throw new Error(errData.error || `HTTP ${res.status}`);
         }
         toast.success(dateChanged ? 'Cita reprogramada exitosamente.' : 'Cita actualizada exitosamente.');
+        window.dispatchEvent(new CustomEvent(APPOINTMENTS_CHANGED_EVENT));
         onSuccess?.();
         resetAndClose();
         return;
@@ -1002,6 +1065,7 @@ export default function DelegatedAppointmentModal({
         .then((r) => (r.ok ? r.json() : null))
         .then((data) => data && setScheduleSummary(data))
         .catch(() => {});
+      window.dispatchEvent(new CustomEvent(APPOINTMENTS_CHANGED_EVENT));
       onSuccess?.();
       resetAndClose();
     } catch (err: any) {
@@ -2105,6 +2169,9 @@ export default function DelegatedAppointmentModal({
                     ? (isLockedForReschedule ? () => {} : () => setForm((prev) => ({ ...prev, dateTime: '' })))
                     : clearSlotFromAvailability}
                   onSlotEdit={isEditingAppointment ? undefined : startSlotEdit}
+                  sessionResendable={isEditingAppointment && !isLockedForReschedule && form.modality === 'Virtual' ? [true] : undefined}
+                  onResendLink={resendSessionLink}
+                  resendingLinkIndex={resendingLinkIndex}
                   editingIndex={editingSlotIndex}
                   previewDateTime={editingSlotDateTime}
                   focusDateTime={editingSlotIndex !== null ? editingSlotDateTime : undefined}

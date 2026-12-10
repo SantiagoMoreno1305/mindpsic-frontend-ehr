@@ -305,20 +305,26 @@ export default function AssessmentsPanel() {
   const [assignTarget, setAssignTarget] = useState<CatalogItem | null>(null);
   const [linkTarget, setLinkTarget] = useState<AdministrationRow | null>(null);
 
+  // Guard de petición en curso — mismo motivo que ResearchProjectsPanel.tsx
+  // (ver su comentario): sin esto, el doble montaje de efectos de StrictMode
+  // en desarrollo dispara dos fetch seguidos y se ve como un "doble reload".
+  const loadRequestIdRef = useRef(0);
   const load = useCallback(async () => {
+    const requestId = ++loadRequestIdRef.current;
     setLoading(true);
     try {
       const [catalogRes, adminRes] = await Promise.all([
         apiFetch('/api/assessments/catalog'),
         apiFetch('/api/assessments/administrations'),
       ]);
+      if (loadRequestIdRef.current !== requestId) return;
       if (catalogRes.ok) setCatalog((await catalogRes.json()).instruments || []);
       if (adminRes.ok) setAdministrations((await adminRes.json()).administrations || []);
     } catch (err) {
       console.error('[AssessmentsPanel] Error cargando:', err);
       toast.error('No se pudo cargar el módulo de pruebas.');
     } finally {
-      setLoading(false);
+      if (loadRequestIdRef.current === requestId) setLoading(false);
     }
   }, []);
 
@@ -580,8 +586,12 @@ export default function AssessmentsPanel() {
             {/* ── Catálogo ───────────────────────────────────────────── */}
             {shownTab === 'catalog' && (
               loading ? (
-                <div className="flex justify-center py-10 text-slate-400">
-                  <Loader2 className="h-5 w-5 animate-spin" />
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  {Array.from({ length: 6 }, (_, i) => (
+                    <div key={i} className="h-20 rounded-lg border border-slate-200 p-3">
+                      <div className="h-full w-full animate-pulse rounded bg-slate-100" style={{ animationDelay: `${i * 40}ms` }} />
+                    </div>
+                  ))}
                 </div>
               ) : filtered.length === 0 ? (
                 <p className="py-10 text-center text-sm text-slate-400">

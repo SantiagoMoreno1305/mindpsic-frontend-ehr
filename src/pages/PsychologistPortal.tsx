@@ -18,7 +18,8 @@ import { useNavigate } from 'react-router-dom';
 import { useAppointments } from '../hooks/useAppointments';
 import { useGlobalChat } from '../hooks/useGlobalChat';
 import { toast } from 'react-hot-toast';
-import { NEW_APPOINTMENT_EVENT, OPEN_APPOINTMENT_EVENT, getApiBase } from '../lib/apiClient';
+import { NEW_APPOINTMENT_EVENT, OPEN_APPOINTMENT_EVENT, APPOINTMENTS_CHANGED_EVENT, getApiBase } from '../lib/apiClient';
+import PortalLoadingSkeleton, { type SkeletonView } from '../components/PortalLoadingSkeleton';
 import {
   User,
   Patient,
@@ -148,6 +149,25 @@ interface PsychologistPortalProps {
 
 type ActiveTab = 'dashboard' | 'video' | 'evaluations' | 'patients' | 'clinical_history' | 'chat' | 'reports' | 'research' | 'screening' | 'drive' | 'mi_perfil';
 
+// Esqueleto de carga (recarga completa, F5/Ctrl+R) por pestaña — mismo
+// criterio que ADMIN_TAB_SKELETON_VIEW en AdminPortal.tsx: agrupado por
+// FORMA de layout, no una variante por pestaña (ver PortalLoadingSkeleton.tsx).
+const PSYCH_TAB_SKELETON_VIEW: Record<ActiveTab, SkeletonView> = {
+  dashboard: 'calendar-dashboard',
+  video: 'table',
+  evaluations: 'table',
+  patients: 'table',
+  // No es un layout split — ver comentario en ADMIN_TAB_SKELETON_VIEW
+  // (AdminPortal.tsx): al recargar siempre arranca sin paciente seleccionado.
+  clinical_history: 'table',
+  chat: 'chat',
+  reports: 'table',
+  research: 'table',
+  screening: 'table',
+  drive: 'documents',
+  mi_perfil: 'profile',
+};
+
 export default function PsychologistPortal({
   onOpenDrMindWithPatient,
   workspaceContext,
@@ -161,7 +181,7 @@ export default function PsychologistPortal({
   const wsRef = useRef<WebSocket | null>(null);
 
   const token = localStorage.getItem('mind_token');
-  const { appointments: realAppointments, loading: apptsLoading, refetch: refetchAppointments } = useAppointments(token);
+  const { appointments: realAppointments, loading: apptsLoading, refreshing: apptsRefreshing, refetch: refetchAppointments } = useAppointments(token);
   const { unreadCount } = useGlobalChat();
 
   // ---------------------------------------------------------------
@@ -187,6 +207,17 @@ export default function PsychologistPortal({
     const handleNewAppointment = () => refetchAppointments();
     window.addEventListener(NEW_APPOINTMENT_EVENT, handleNewAppointment);
     return () => window.removeEventListener(NEW_APPOINTMENT_EVENT, handleNewAppointment);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Mismo refresco, pero para una cita creada/editada EN ESTA MISMA SESIÓN
+  // desde otro panel montado en este portal (ReportsPanel/PacientesPanel
+  // tienen su propio DelegatedAppointmentModal, con su propio onSuccess que
+  // no conoce el calendario de este componente) — ver APPOINTMENTS_CHANGED_EVENT.
+  useEffect(() => {
+    const handleAppointmentsChanged = () => refetchAppointments();
+    window.addEventListener(APPOINTMENTS_CHANGED_EVENT, handleAppointmentsChanged);
+    return () => window.removeEventListener(APPOINTMENTS_CHANGED_EVENT, handleAppointmentsChanged);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -702,11 +733,10 @@ export default function PsychologistPortal({
   // Mientras se verifica la sesión o currentUser es null, mostramos carga
   if (authLoading || !currentUser || apptsLoading) {
     return (
-      <div className="flex items-center justify-center h-screen bg-slate-50">
-        <p className="text-lg text-stone-600 font-semibold animate-pulse">
-          Cargando entorno seguro…
-        </p>
-      </div>
+      <PortalLoadingSkeleton
+        sidebarTone="charcoal"
+        view={PSYCH_TAB_SKELETON_VIEW[activeTab] || 'generic'}
+      />
     );
   }
 
@@ -1042,6 +1072,7 @@ export default function PsychologistPortal({
             {/* PANEL DE AGENDAMIENTO */}
             <CalendarPanel
               appointments={filteredWeeklyAppointments as CalendarAppointment[]}
+              loading={apptsRefreshing}
               view={view}
               setView={setView}
               currentDate={currentDate}

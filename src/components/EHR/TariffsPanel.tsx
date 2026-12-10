@@ -35,7 +35,7 @@
  *   GET/POST/DELETE /api/estrato-tariffs
  *   POST/DELETE     /api/estrato-tariffs/:id/packages, /api/estrato-tariff-packages/:id
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Trash2, Plus, Package, X } from 'lucide-react';
 import { apiFetch } from '../../lib/apiClient';
 import { useCompanies } from '../../hooks/useCompanies';
@@ -127,20 +127,26 @@ function CompanyTariffsTab({ companies }: { companies: { id: string; name: strin
   const [savingTier, setSavingTier] = useState<AttentionTier | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Guard de petición en curso — mismo motivo que ResearchProjectsPanel.tsx
+  // (ver su comentario): evita que una respuesta vieja (StrictMode, o un
+  // cambio rápido de convenio) pise el estado de una petición más nueva.
+  const fetchTariffsRequestIdRef = useRef(0);
   const fetchTariffs = (cid: string) => {
+    const requestId = ++fetchTariffsRequestIdRef.current;
     if (!cid) { setTariffs([]); return; }
     setLoading(true);
     apiFetch(`/api/company-tariffs?companyId=${cid}`)
       .then((res) => (res.ok ? res.json() : []))
       .then((data: CompanyTariffRow[]) => {
+        if (fetchTariffsRequestIdRef.current !== requestId) return;
         const list = Array.isArray(data) ? data : [];
         setTariffs(list);
         const next: Record<AttentionTier, string> = { INDIVIDUAL: '', ESPECIALISTA: '' };
         list.forEach((t) => { next[t.attentionTier] = String(t.costPerSession); });
         setInputs(next);
       })
-      .catch(() => setError('No se pudieron cargar las tarifas de este convenio.'))
-      .finally(() => setLoading(false));
+      .catch(() => { if (fetchTariffsRequestIdRef.current === requestId) setError('No se pudieron cargar las tarifas de este convenio.'); })
+      .finally(() => { if (fetchTariffsRequestIdRef.current === requestId) setLoading(false); });
   };
 
   useEffect(() => { fetchTariffs(companyId); }, [companyId]);
@@ -280,13 +286,16 @@ function EstratoTariffsTab() {
   const [expandedEstrato, setExpandedEstrato] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Mismo guard que fetchTariffs arriba.
+  const fetchAllRequestIdRef = useRef(0);
   const fetchAll = () => {
+    const requestId = ++fetchAllRequestIdRef.current;
     setLoading(true);
     apiFetch('/api/estrato-tariffs')
       .then((res) => (res.ok ? res.json() : []))
-      .then((data) => setAllTariffs(Array.isArray(data) ? data : []))
-      .catch(() => setError('No se pudieron cargar las tarifas particulares.'))
-      .finally(() => setLoading(false));
+      .then((data) => { if (fetchAllRequestIdRef.current === requestId) setAllTariffs(Array.isArray(data) ? data : []); })
+      .catch(() => { if (fetchAllRequestIdRef.current === requestId) setError('No se pudieron cargar las tarifas particulares.'); })
+      .finally(() => { if (fetchAllRequestIdRef.current === requestId) setLoading(false); });
   };
 
   useEffect(() => { fetchAll(); }, []);

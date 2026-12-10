@@ -1,19 +1,31 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { BackendAppointment } from '../types';
 import { getApiBase } from '../lib/apiClient';
 
 export function useAppointments(token: string | null) {
   const [appointments, setAppointments] = useState<BackendAppointment[]>([]);
+  // `loading` solo cubre la carga INICIAL (antes de tener cualquier dato) —
+  // las pantallas que lo usan para bloquear toda la vista con un loader de
+  // pantalla completa deben dejar de hacerlo una vez hubo un primer fetch.
+  // `refreshing` es para cualquier refetch posterior (cambiar de pestaña,
+  // evento de cita nueva, etc.) — pensado para un loading local (p. ej. un
+  // skeleton solo del calendario), nunca para tapar toda la página.
   const [loading, setLoading] = useState<boolean>(true);
+  const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const hasLoadedOnce = useRef(false);
 
   const fetchAppointments = async () => {
     if (!token) {
       setLoading(false);
       return;
     }
-    try {
+    if (hasLoadedOnce.current) {
+      setRefreshing(true);
+    } else {
       setLoading(true);
+    }
+    try {
       const apiBase = getApiBase();
       const res = await fetch(`${apiBase}/api/appointments`, {
         headers: { Authorization: `Bearer ${token}` },
@@ -29,7 +41,9 @@ export function useAppointments(token: string | null) {
     } catch (err: any) {
       setError(err.message);
     } finally {
+      hasLoadedOnce.current = true;
       setLoading(false);
+      setRefreshing(false);
     }
   };
 
@@ -37,5 +51,5 @@ export function useAppointments(token: string | null) {
     fetchAppointments();
   }, [token]);
 
-  return { appointments, loading, error, refetch: fetchAppointments };
+  return { appointments, loading, refreshing, error, refetch: fetchAppointments };
 }

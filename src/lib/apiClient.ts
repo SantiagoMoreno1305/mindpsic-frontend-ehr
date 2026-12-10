@@ -82,6 +82,18 @@ export const NEW_APPOINTMENT_EVENT = 'staff-new-appointment';
 // ────────────────────────────────────────────────────────────────────────────
 export const OPEN_APPOINTMENT_EVENT = 'open-appointment-from-notification';
 
+// ────────────────────────────────────────────────────────────────────────────
+// EVENTO GLOBAL — se creó/editó una cita en esta misma sesión del navegador
+// DelegatedAppointmentModal.tsx es el ÚNICO lugar donde se crean/editan citas
+// en todo el frontend (se monta en PacientesPanel, ReportsPanel, AdminPortal y
+// PsychologistPortal) — dispara este evento ahí, una sola vez, en lugar de
+// que cada pantalla que tenga su propia instancia de useAppointments()
+// necesite refrescar a ciegas (p. ej. cada vez que se entra a una pestaña).
+// Quien lo escucha decide si le aplica (p. ej. el calendario de "Tablero
+// Gerencial" en AdminPortal) y hace su propio refetch en segundo plano.
+// ────────────────────────────────────────────────────────────────────────────
+export const APPOINTMENTS_CHANGED_EVENT = 'appointments-changed';
+
 function dispatchForbiddenAccess(): void {
   const event = new CustomEvent(FORBIDDEN_ACCESS_EVENT, {
     bubbles: true,

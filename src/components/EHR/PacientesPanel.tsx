@@ -15,10 +15,11 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Search, UserPlus, CalendarPlus, ChevronLeft, ChevronRight, ChevronDown, Filter, X, Pencil, PhoneCall, Upload, SendHorizontal, MoreVertical, History, Smartphone, Trash2, ArrowUp, ArrowDown, ArrowUpDown, Check, RefreshCw, Star } from 'lucide-react';
+import { Search, UserPlus, CalendarPlus, ChevronLeft, ChevronRight, ChevronDown, Filter, X, Pencil, PhoneCall, Upload, Download, SendHorizontal, MoreVertical, History, Smartphone, Trash2, ArrowUp, ArrowDown, ArrowUpDown, Check, RefreshCw, Star } from 'lucide-react';
 import { apiFetch } from '../../lib/apiClient';
 import CreatePatientModal, { PATIENT_STATUS_LABELS } from './CreatePatientModal';
 import BulkImportPatientsModal from './BulkImportPatientsModal';
+import ExportPatientsModal from './ExportPatientsModal';
 import PatientStatusHistoryModal from './PatientStatusHistoryModal';
 import DeletePatientConfirmModal from './DeletePatientConfirmModal';
 import DelegatedAppointmentModal, { prefetchSelectoresAgendamiento } from '../DelegatedAppointmentModal';
@@ -72,7 +73,11 @@ const STATUS_OPTIONS: { value: string; label: string }[] = Object.entries(PATIEN
 // el buscador y los filtros quedaban en blanco cada vez que regresabas,
 // aunque hubieras estado buscando algo específico.
 type ViewTab = 'mine' | 'all' | 'finalizado';
-type SortField = 'nombre' | 'convenio' | 'profesional' | 'estado';
+// 'historia' (número de historia clínica) solo tiene sentido con un convenio
+// elegido — el consecutivo es por convenio (ver CompanyRecordSequence en el
+// backend), así que mezclado entre varios convenios el orden no significa
+// nada. El control queda deshabilitado sin un companyId (ver JSX más abajo).
+type SortField = 'nombre' | 'convenio' | 'profesional' | 'estado' | 'historia';
 type SortDir = 'asc' | 'desc';
 
 interface PacientesSearchState {
@@ -249,6 +254,7 @@ export default function PacientesPanel({ token, onSelectPatient, userRole, userI
 
   const [createOpen, setCreateOpen] = useState(false);
   const [bulkImportOpen, setBulkImportOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [scheduleForPatient, setScheduleForPatient] = useState<BackendPatient | null>(null);
   // Objeto estable por paciente (no un literal nuevo en cada render) — si no,
@@ -559,6 +565,15 @@ export default function PacientesPanel({ token, onSelectPatient, userRole, userI
     setCompanyId('');
     setPsychologistId('');
     setStatus('');
+    // El sort por historia clínica deja de tener sentido sin un convenio
+    // elegido — vuelve al default en vez de quedar "pegado" en un sort que
+    // ya no se puede aplicar.
+    if (sortField === 'historia') { setSortField('nombre'); setSortDir('asc'); }
+  }
+
+  function handleCompanyIdChange(next: string) {
+    setCompanyId(next);
+    if (!next && sortField === 'historia') { setSortField('nombre'); setSortDir('asc'); }
   }
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -642,6 +657,13 @@ export default function PacientesPanel({ token, onSelectPatient, userRole, userI
             </button>
           )}
           <button
+            onClick={() => setExportOpen(true)}
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-charcoal-900 shadow-sm transition-colors hover:bg-toast-50 cursor-pointer"
+          >
+            <Download className="h-4 w-4 text-toast-500" />
+            Exportar
+          </button>
+          <button
             onClick={() => setCreateOpen(true)}
             className="inline-flex items-center gap-2 rounded-lg bg-charcoal-900 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-charcoal-800 cursor-pointer"
           >
@@ -714,7 +736,7 @@ export default function PacientesPanel({ token, onSelectPatient, userRole, userI
           </span>
           <select
             value={companyId}
-            onChange={(e) => setCompanyId(e.target.value)}
+            onChange={(e) => handleCompanyIdChange(e.target.value)}
             className="w-44 rounded-lg border border-slate-200 bg-white py-2 pl-3 pr-8 text-xs font-medium text-charcoal-900 outline-none transition-colors focus:border-toast-400 focus:ring-2 focus:ring-toast-500/20"
           >
             <option value="">Todos los convenios</option>
@@ -722,6 +744,24 @@ export default function PacientesPanel({ token, onSelectPatient, userRole, userI
               <option key={c.id} value={c.id}>{c.name}</option>
             ))}
           </select>
+          <button
+            type="button"
+            onClick={() => toggleSort('historia')}
+            disabled={!companyId}
+            title={companyId ? 'Ordenar por número de historia clínica' : 'Elige un convenio primero — el consecutivo de historia clínica es por convenio'}
+            className={`inline-flex shrink-0 items-center gap-1 rounded-lg border px-2.5 py-2 text-xs font-medium transition-colors ${
+              sortField === 'historia'
+                ? 'border-toast-400 bg-toast-50 text-toast-600'
+                : 'border-slate-200 bg-white text-charcoal-900 hover:bg-slate-50'
+            } disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-white`}
+          >
+            Historia clínica
+            {sortField === 'historia' ? (
+              sortDir === 'asc' ? <ArrowUp className="h-3.5 w-3.5" /> : <ArrowDown className="h-3.5 w-3.5" />
+            ) : (
+              <ArrowUpDown className="h-3.5 w-3.5 text-slate-400" />
+            )}
+          </button>
           {/* "Mis Pacientes" ya fija el psicólogo a uno mismo — mostrar este
               filtro ahí sería redundante y confuso. */}
           {viewTab !== 'mine' && (
@@ -1124,6 +1164,16 @@ export default function PacientesPanel({ token, onSelectPatient, userRole, userI
           }}
         />
       )}
+      <ExportPatientsModal
+        isOpen={exportOpen}
+        onClose={() => setExportOpen(false)}
+        companies={companies}
+        specialists={specialists}
+        statusOptions={STATUS_OPTIONS}
+        initialCompanyId={companyId}
+        initialPsychologistId={effectivePsychologistId}
+        initialStatus={effectiveStatus}
+      />
     </div>
   );
 }
