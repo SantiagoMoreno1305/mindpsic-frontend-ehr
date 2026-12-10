@@ -18,7 +18,7 @@
 import { useState, useEffect, useRef, FormEvent } from 'react';
 import { toast } from 'react-hot-toast';
 import { X, Plus, Pencil, Video, Building2, CalendarClock, LockKeyhole, CircleCheck, CircleAlert, Loader2, User, UserRound, Info, Send, ChevronUp, ChevronDown } from 'lucide-react';
-import { apiFetch, getApiBase } from '../lib/apiClient';
+import { apiFetch, getApiBase, APPOINTMENTS_CHANGED_EVENT } from '../lib/apiClient';
 import { esCitaInactiva, ocupaHorario, ESTADO_POR_REAGENDAR } from '../lib/appointmentStatus';
 import { getCompaniesCached, type CompanyRecord } from '../hooks/useCompanies';
 import PsychologistAvailabilityGrid, { APPOINTMENT_DURATION_MINUTES, formatSlotTime, slotConflicts } from './PsychologistAvailabilityGrid';
@@ -949,7 +949,17 @@ export default function DelegatedAppointmentModal({
         const dateChanged = form.dateTime !== originalDateTimeRef.current;
         const originalUserId = initialData.psychologist?.id || initialData.userId || '';
         const originalSpecialtyId = initialData.specialtyId || '';
-        const otherFieldsChanged = form.userId !== originalUserId || form.specialtyId !== originalSpecialtyId;
+        // La modalidad y la ubicación se comparaban nunca — el radio
+        // Telepsicología/Presencial se podía cambiar en pantalla, pero el
+        // payload de abajo no los mandaba: el cambio se perdía en silencio y
+        // encima, si era el ÚNICO cambio, ni siquiera se detectaba como "algo
+        // cambió" (hallazgo 2026-12-09, reportado por Oscar: un paciente que
+        // pasaba de Presencial a Virtual a mitad de tratamiento no se podía
+        // editar ni avisar).
+        const originalModality = normalizeModality(initialData.modality);
+        const originalLocationId = initialData.locationId || '';
+        const modalityChanged = form.modality !== originalModality || form.locationId !== originalLocationId;
+        const otherFieldsChanged = form.userId !== originalUserId || form.specialtyId !== originalSpecialtyId || modalityChanged;
 
         // Nada cambió — no tiene sentido pegarle al backend ni mucho menos
         // marcarla como "Reprogramada" cuando la fecha sigue siendo la misma.
@@ -982,6 +992,8 @@ export default function DelegatedAppointmentModal({
           userId:          form.userId,
           specialtyId:     form.specialtyId || null,
           agreementType:   form.agreementType || null,
+          modality:        form.modality,
+          locationId:      form.modality === 'Presencial' ? (form.locationId || null) : null,
         };
         // Solo es una "reprogramación" real si la fecha/hora efectivamente
         // cambió — si solo se ajustó el especialista/especialidad, se guarda
@@ -998,6 +1010,7 @@ export default function DelegatedAppointmentModal({
           throw new Error(errData.error || `HTTP ${res.status}`);
         }
         toast.success(dateChanged ? 'Cita reprogramada exitosamente.' : 'Cita actualizada exitosamente.');
+        window.dispatchEvent(new CustomEvent(APPOINTMENTS_CHANGED_EVENT));
         onSuccess?.();
         resetAndClose();
         return;
@@ -1052,6 +1065,7 @@ export default function DelegatedAppointmentModal({
         .then((r) => (r.ok ? r.json() : null))
         .then((data) => data && setScheduleSummary(data))
         .catch(() => {});
+      window.dispatchEvent(new CustomEvent(APPOINTMENTS_CHANGED_EVENT));
       onSuccess?.();
       resetAndClose();
     } catch (err: any) {
