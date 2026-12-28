@@ -9,6 +9,7 @@
  */
 
 import VideollamadaVercel from '../components/VideollamadaVercel';
+import SesionFlotante from '../components/SesionFlotante';
 import InviteToVideoSessionButton from '../components/InviteToVideoSessionButton';
 import ClinicalPatientChart from '../components/EHR/ClinicalPatientChart';
 import MiPerfilPage from '../components/MiPerfilPage';
@@ -535,6 +536,8 @@ export default function PsychologistPortal({
   const [fileSearchQuery, setFileSearchQuery] = useState('');
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(patients[0].id);
   const [activeVideoCall, setActiveVideoCall] = useState<VideoSession | null>(null);
+  // Hueco de la pestaña de video donde se acopla la ventana de la sesión (ver SesionFlotante).
+  const anclaVideoRef = useRef<HTMLDivElement>(null);
 
   // ── "Conectar con MindHealth" se divide en dos sub-pestañas: la
   // videollamada (ya existía) y los códigos de registro a línea24/7 por
@@ -1157,10 +1160,9 @@ export default function PsychologistPortal({
                 </button>
               )}
               <InviteToVideoSessionButton appointmentId={activeVideoCall?.id} />
-              <VideollamadaVercel
-                appointmentId={activeVideoCall?.id}
-                emailUsuario={currentUser?.email}
-              />
+              {/* Solo reserva el espacio: la videollamada vive en SesionFlotante (portal) para no
+                  recargarse nunca, y se acopla aquí cuando esta pestaña está a la vista. */}
+              <div ref={anclaVideoRef} className="w-full h-[600px]" />
             </div>
           ) : (
             <div className="rounded-xl border border-slate-200 bg-white p-5">
@@ -1204,6 +1206,16 @@ export default function PsychologistPortal({
             </div>
           )}
         </div>
+
+        <SesionFlotante
+          haySesion={!!activeVideoCall}
+          acoplada={activeTab === 'video' && videoSubTab === 'llamada'}
+          ancla={anclaVideoRef}
+          onVolver={() => { setVideoSubTab('llamada'); goToTab('video'); }}
+          onCerrarSala={() => setActiveVideoCall(null)}
+        >
+          <VideollamadaVercel llenar appointmentId={activeVideoCall?.id} emailUsuario={currentUser?.email} />
+        </SesionFlotante>
 
         {/* VIEW: EVALUATIONS */}
         {activeTab === 'evaluations' && <AssessmentsPanel />}
