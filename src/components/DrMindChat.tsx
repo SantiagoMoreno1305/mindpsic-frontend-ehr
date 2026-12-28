@@ -4,52 +4,35 @@
  */
 
 import { useState, useRef, useEffect } from 'react';
-import { 
-  Sparkles, 
-  Send, 
-  X, 
-  ChevronDown, 
-  Bot, 
-  User as UserIcon, 
-  Loader2, 
-  AlertCircle, 
-  FileText, 
-  CheckSquare, 
+import {
+  Sparkles,
+  Send,
+  X,
+  ChevronDown,
+  Bot,
+  User as UserIcon,
+  Loader2,
+  AlertCircle,
+  FileText,
+  CheckSquare,
   Database,
   RefreshCw,
-  ChevronUp
+  ChevronUp,
+  MessagesSquare,
+  MessageSquarePlus
 } from 'lucide-react';
 import { ChatMessage, Patient } from '../types';
 import { apiFetch } from '../lib/apiClient';
+import DrMindChats from './DrMindChats';
+import {
+  obtenerConversacion,
+  esConversacionInexistente,
+  type FuenteCientifica,
+} from '../lib/asistenteClinico';
 
-/**
- * Artículo de la biblioteca científica de MindPsic (~3.800 con DOI). Lo
- * devuelve el backend junto a la respuesta, y sale del BUSCADOR, no de lo que
- * el modelo diga que citó: si el modelo se inventara un DOI dentro del texto,
- * esta lista seguiría siendo real.
- */
-interface FuenteCientifica {
-  titulo: string;
-  doi: string | null;
-  anio: string | number | null;
-  /** Nombre de la revista. Puede faltar, igual que el DOI. */
-  revista?: string | null;
-  /**
-   * El índice NO guarda el texto completo de los artículos: guarda la ficha y,
-   * cuando hay, un resumen. Casi la mitad de los resultados viene sin ninguno, y
-   * en ese caso es una referencia para buscarla aparte, no una fuente que
-   * sostenga nada.
-   */
-  tieneResumen?: boolean;
-  /**
-   * Las últimas frases del resumen —resultados y conclusión—, recortadas por el
-   * servidor. Es texto del índice y no del modelo, pero el índice lo tradujo a
-   * máquina: se rotula como resumen traducido, nunca como cita textual.
-   */
-  fragmento?: string;
-  /** El resumen entero, para el segundo nivel. Llega en la misma respuesta. */
-  resumen?: string;
-}
+// FuenteCientifica vive en lib/asistenteClinico.ts desde el 2026-12-28: la
+// necesitan también el menú de recientes y las conversaciones guardadas, y dos
+// copias del mismo tipo se desincronizan tarde o temprano.
 
 type MensajeDrMind = ChatMessage & {
   /** Las que sostienen la respuesta: máximo 3, todas con resumen. */
@@ -150,18 +133,40 @@ interface DrMindChatProps {
   selectedPatient?: Patient | null;
 }
 
+/** El saludo. Se arma cada vez porque lleva la hora. */
+const mensajeDeBienvenida = (): MensajeDrMind => ({
+  id: 'welcome',
+  role: 'assistant',
+  content: 'Soy **Dr.Mind**, el asistente clínico de MindPsic. Respondo apoyándome en la biblioteca científica de la plataforma (unos 3.800 artículos con DOI) y te muestro cuáles usé.\n\nPregúntame por escalas, criterios CIE-10/DSM-5 o evidencia de una intervención. No recibo datos de tus pacientes: si el caso importa, descríbelo tú sin identificar a nadie.',
+  timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+});
+
+/** Hora corta a partir de la fecha ISO que guardó el servidor. */
+const horaDe = (iso: string): string => {
+  const f = new Date(iso);
+  return Number.isNaN(f.getTime())
+    ? ''
+    : f.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+};
+
 export default function DrMindChat({ isOpen, onClose, selectedPatient }: DrMindChatProps) {
-  const [messages, setMessages] = useState<MensajeDrMind[]>([
-    {
-      id: 'welcome',
-      role: 'assistant',
-      content: 'Soy **Dr.Mind**, el asistente clínico de MindPsic. Respondo apoyándome en la biblioteca científica de la plataforma (unos 3.800 artículos con DOI) y te muestro cuáles usé.\n\nPregúntame por escalas, criterios CIE-10/DSM-5 o evidencia de una intervención. No recibo datos de tus pacientes: si el caso importa, descríbelo tú sin identificar a nadie.',
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    }
-  ]);
+  const [messages, setMessages] = useState<MensajeDrMind[]>([mensajeDeBienvenida()]);
   const [inputValue, setInputValue] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [errorStatus, setErrorStatus] = useState<string | null>(null);
+  /**
+   * Conversaciones guardadas (2026-12-28). `null` es una conversación nueva que
+   * todavía no existe en el servidor; se llena con el id que devuelve el primer
+   * POST /message.
+   *
+   * El servidor solo guarda si el cuerpo TRAE la clave `conversationId`, así que
+   * mandarla —aunque sea null— es lo que activa el guardado.
+   */
+  const [conversationId, setConversationId] = useState<string | null>(null);
+  /** Qué se ve en el panel: la consulta o el menú de recientes. */
+  const [vista, setVista] = useState<'chat' | 'chats'>('chat');
+  /** Cargando una conversación vieja desde el servidor. */
+  const [abriendo, setAbriendo] = useState(false);
   /**
    * Qué resúmenes están desplegados, por `idDelMensaje:indice`. Va aquí y no en
    * cada fuente porque las fuentes se vuelven a crear en cada render y perderían
@@ -184,6 +189,64 @@ export default function DrMindChat({ isOpen, onClose, selectedPatient }: DrMindC
     { label: "Evidencia de una intervención", text: "¿Qué dice la evidencia sobre la eficacia de la terapia cognitivo-conductual en trastorno de ansiedad generalizada?" },
     { label: "Códigos CIE-10", text: "¿Cuáles son los códigos CIE-10 más usados para cuadros de ansiedad asociados a estrés laboral?" }
   ];
+
+  /** Empezar de cero. No borra nada en el servidor: solo suelta el hilo actual. */
+  const nuevaConsulta = () => {
+    setMessages([mensajeDeBienvenida()]);
+    setConversationId(null);
+    setResumenesAbiertos({});
+    setErrorStatus(null);
+    setVista('chat');
+  };
+
+  /**
+   * Abre una conversación guardada y la pinta tal como quedó, con las fuentes
+   * de cada respuesta.
+   *
+   * Las conversaciones anteriores al 2026-12-28 se guardaron sin fuentes y
+   * llegan con `fuentes: null`: se pintan igual, sin la sección de la
+   * biblioteca. No es un error, es que ese dato no existía.
+   */
+  const abrirConversacion = async (id: string) => {
+    setAbriendo(true);
+    setErrorStatus(null);
+    try {
+      const conv = await obtenerConversacion(id);
+      setMessages(
+        conv.mensajes.map((m) => {
+          const esAsistente = m.autor === 'asistente';
+          const fuentes = esAsistente && Array.isArray(m.fuentes) ? m.fuentes : [];
+          return {
+            id: m.id,
+            role: esAsistente ? 'assistant' : 'user',
+            content: m.texto,
+            timestamp: horaDe(m.enviadoEn),
+            isClinicalInsight: fuentes.length > 0,
+            fuentes,
+            // Las referencias no se guardan (no sostienen la respuesta y se
+            // pueden volver a buscar), así que una conversación reabierta no
+            // las muestra.
+            referencias: [],
+          } as MensajeDrMind;
+        }),
+      );
+      setConversationId(conv.id);
+      setResumenesAbiertos({});
+      setVista('chat');
+    } catch (err) {
+      // Si la quitó desde el teléfono mientras tenía el EHR abierto, la lista
+      // está desactualizada: se dice y se vuelve al menú, que al remontarse
+      // pide la lista otra vez.
+      setErrorStatus(
+        esConversacionInexistente(err)
+          ? 'Esa consulta ya no está en tu lista.'
+          : (err as Error).message || 'No se pudo abrir la consulta.',
+      );
+      if (esConversacionInexistente(err)) nuevaConsulta();
+    } finally {
+      setAbriendo(false);
+    }
+  };
 
   const handleSend = async (textToSend?: string) => {
     const query = textToSend || inputValue;
@@ -228,9 +291,17 @@ export default function DrMindChat({ isOpen, onClose, selectedPatient }: DrMindC
           pregunta: query,
           // El backend recorta a sus últimos turnos; aquí se manda la
           // conversación sin el saludo de bienvenida, que no aporta contexto.
+          //
+          // Con `conversationId` el servidor IGNORA este historial y usa el que
+          // tiene guardado —lo que de verdad se dijo—, así que esto solo cuenta
+          // en el primer turno de una conversación nueva. Se sigue mandando
+          // porque no cuesta nada y cubre el caso de que el guardado falle.
           historial: messages
             .filter(m => m.id !== 'welcome' && !m.id.startsWith('error-msg-'))
             .map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', text: m.content })),
+          // La clave tiene que ir SIEMPRE, aunque valga null: su presencia es lo
+          // que le dice al servidor que guarde. Si se omite, no persiste nada.
+          conversationId,
         })
       });
 
@@ -257,6 +328,13 @@ export default function DrMindChat({ isOpen, onClose, selectedPatient }: DrMindC
       };
 
       setMessages(prev => [...prev, assistantMsg]);
+
+      // El id de la conversación nueva. Si el guardado falló del lado del
+      // servidor, no viene y seguimos sin conversationId: la consulta funciona
+      // igual, solo que no queda en la lista.
+      if (typeof data.conversationId === 'string' && data.conversationId) {
+        setConversationId(data.conversationId);
+      }
     } catch (err: any) {
       console.error("Error al obtener respuesta de Dr.Mind:", err);
       setErrorStatus(err.message || "No se pudo establecer conexión.");
@@ -360,9 +438,25 @@ export default function DrMindChat({ isOpen, onClose, selectedPatient }: DrMindC
 
   if (!isOpen) return null;
 
+  // El menú de recientes ocupa el panel entero. Se monta y desmonta, así que
+  // cada vez que se abre vuelve a pedir la lista — que es lo que se quiere:
+  // puede haber cambiado desde el teléfono.
+  if (vista === 'chats') {
+    return (
+      <div className="fixed inset-y-0 right-0 w-full sm:w-110 bg-slate-50 shadow-2xl z-50 border-l border-slate-200 flex flex-col animate-in slide-in-from-right duration-200">
+        <DrMindChats
+          onVolver={() => setVista('chat')}
+          onNueva={nuevaConsulta}
+          onElegir={abrirConversacion}
+          conversacionAbierta={conversationId}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="fixed inset-y-0 right-0 w-full sm:w-110 bg-slate-50 shadow-2xl z-50 border-l border-slate-200 flex flex-col animate-in slide-in-from-right duration-200">
-      
+
       {/* Drawer Header */}
       <div className="bg-gradient-to-r from-charcoal-900 to-charcoal-800 p-4 text-white flex items-center justify-between shadow-xs border-b border-toast-300">
         <div className="flex items-center space-x-3">
@@ -385,12 +479,36 @@ export default function DrMindChat({ isOpen, onClose, selectedPatient }: DrMindC
             </p>
           </div>
         </div>
-        <button
-          onClick={onClose}
-          className="text-slate-300 hover:text-white rounded-lg p-1.5 hover:bg-white/10 transition-colors cursor-pointer"
-        >
-          <X className="w-5 h-5" />
-        </button>
+        {/* Mis consultas · Nueva · Cerrar (2026-12-28). Los dos primeros son
+            iconos con aria-label y no texto: en un panel de 440 px la cabecera
+            no da para tres etiquetas sin apretar el título. */}
+        <div className="flex items-center gap-0.5 shrink-0">
+          <button
+            onClick={() => setVista('chats')}
+            id="btn-drmind-mis-consultas"
+            aria-label="Mis consultas"
+            title="Mis consultas"
+            className="text-slate-300 hover:text-white rounded-lg p-1.5 hover:bg-white/10 transition-colors cursor-pointer"
+          >
+            <MessagesSquare className="w-5 h-5" />
+          </button>
+          <button
+            onClick={nuevaConsulta}
+            id="btn-drmind-nueva"
+            aria-label="Nueva consulta"
+            title="Nueva consulta"
+            className="text-slate-300 hover:text-white rounded-lg p-1.5 hover:bg-white/10 transition-colors cursor-pointer"
+          >
+            <MessageSquarePlus className="w-5 h-5" />
+          </button>
+          <button
+            onClick={onClose}
+            aria-label="Cerrar el asistente"
+            className="text-slate-300 hover:text-white rounded-lg p-1.5 hover:bg-white/10 transition-colors cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
       </div>
 
       {/* Aviso de privacidad (2026-12-18).
@@ -412,7 +530,16 @@ export default function DrMindChat({ isOpen, onClose, selectedPatient }: DrMindC
 
       {/* Chat Messages Log */}
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
-        
+
+        {/* Abriendo una consulta guardada. Va arriba y no reemplaza el hilo: así
+            el profesional no ve el panel en blanco mientras llega. */}
+        {abriendo && (
+          <div className="flex items-center justify-center gap-2 text-xs text-slate-500 py-2">
+            <Loader2 className="w-4 h-4 animate-spin text-toast-500" />
+            Abriendo la consulta…
+          </div>
+        )}
+
         {messages.map((msg) => {
           const isAI = msg.role === 'assistant';
           return (
