@@ -540,6 +540,18 @@ export default function PsychologistPortal({
   // Hueco de la pestaña de video donde se acopla la ventana de la sesión (ver SesionFlotante).
   const anclaVideoRef = useRef<HTMLDivElement>(null);
   const [sesionCompleta, setSesionCompleta] = useState(false);
+  // "Salir de la sesión" ocurre dentro del iframe de MindHealth: avisa con postMessage y aquí se
+  // cierra la ventana (ya no hay botón "Cerrar sala" aparte). Solo se acepta el origen de MindHealth.
+  useEffect(() => {
+    const origen = new URL((import.meta.env.VITE_TELEMEDICINE_URL || 'https://mindhealthips.com/'), window.location.href).origin;
+    const alMensaje = (e: MessageEvent) => {
+      if (e.origin !== origen || e.data?.type !== 'mindhealth-session-left') return;
+      setActiveVideoCall(null);
+      setSesionCompleta(false);
+    };
+    window.addEventListener('message', alMensaje);
+    return () => window.removeEventListener('message', alMensaje);
+  }, []);
 
   // ── "Conectar con MindHealth" se divide en dos sub-pestañas: la
   // videollamada (ya existía) y los códigos de registro a línea24/7 por
@@ -1163,13 +1175,6 @@ export default function PsychologistPortal({
                     className="bg-stone-900 text-white text-xs px-3 py-1.5 rounded-lg hover:bg-stone-700 transition cursor-pointer inline-flex items-center gap-1.5"
                   >
                     <Maximize2 className="h-3.5 w-3.5" /> Maximizar
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveVideoCall(null)}
-                    className="bg-red-700 text-white text-xs px-3 py-1.5 rounded-lg hover:bg-red-800 transition cursor-pointer"
-                  >
-                    Cerrar sala
                   </button>
                 </div>
               )}
