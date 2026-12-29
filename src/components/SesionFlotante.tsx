@@ -33,6 +33,9 @@ interface SesionFlotanteProps {
   acoplada: boolean;
   ancla: React.RefObject<HTMLDivElement>;
   onVolver: () => void;
+  /** Pantalla completa: la maneja el padre porque también se pide desde la pestaña (acoplada). */
+  completa: boolean;
+  onCompleta: (v: boolean) => void;
   children: React.ReactNode;
 }
 
@@ -41,7 +44,7 @@ const limitar = (p: Pos, w: number, h: number): Pos => ({
   y: Math.min(Math.max(0, p.y), Math.max(0, window.innerHeight - h)),
 });
 
-export default function SesionFlotante({ haySesion, acoplada, ancla, onVolver, children }: SesionFlotanteProps) {
+export default function SesionFlotante({ haySesion, acoplada, ancla, onVolver, completa, onCompleta, children }: SesionFlotanteProps) {
   const [tam, setTam] = useState<TamanoSesion>(() => {
     const g = localStorage.getItem(LS_TAM);
     return g === 'mini' || g === 'medio' || g === 'grande' ? g : 'mini';
@@ -49,10 +52,10 @@ export default function SesionFlotante({ haySesion, acoplada, ancla, onVolver, c
   const [pos, setPos] = useState<Pos | null>(() => {
     try { const p = JSON.parse(localStorage.getItem(LS_POS) || 'null'); return p && Number.isFinite(p.x) && Number.isFinite(p.y) ? p : null; } catch { return null; }
   });
-  const [completa, setCompleta] = useState(false);
   // Minimizada: la ventana se esconde pero la llamada sigue viva (el iframe no se desmonta); solo queda
   // una pastilla para volver a mostrarla. Se reinicia al volver a la pestaña de la sesión.
   const [minimizada, setMinimizada] = useState(false);
+  const setCompleta = onCompleta;
   const [arrastrando, setArrastrando] = useState(false);
   const [rectAncla, setRectAncla] = useState<Rect | null>(null);
   const [, setViewport] = useState(0);
@@ -92,7 +95,8 @@ export default function SesionFlotante({ haySesion, acoplada, ancla, onVolver, c
     return () => window.removeEventListener('keydown', alTeclear);
   }, [completa]);
 
-  useEffect(() => { if (acoplada || !haySesion) { setCompleta(false); setMinimizada(false); } }, [acoplada, haySesion]);
+  useEffect(() => { if (acoplada || !haySesion) setMinimizada(false); }, [acoplada, haySesion]);
+  useEffect(() => { if (!haySesion) onCompleta(false); }, [haySesion, onCompleta]);
   useEffect(() => { localStorage.setItem(LS_TAM, tam); }, [tam]);
 
   const esquinaPorDefecto = (): Pos => ({ x: window.innerWidth - dim.w - MARGEN, y: window.innerHeight - alto - MARGEN });
@@ -127,7 +131,7 @@ export default function SesionFlotante({ haySesion, acoplada, ancla, onVolver, c
   if (flotante && minimizada) {
     modo = 'minimizada';
     caja = { right: MARGEN, bottom: MARGEN, height: BARRA };
-  } else if (flotante && completa) {
+  } else if (haySesion && completa) {
     modo = 'completa';
     caja = { left: 0, top: 0, right: 0, bottom: 0 };
   } else if (flotante) {
@@ -168,15 +172,15 @@ export default function SesionFlotante({ haySesion, acoplada, ancla, onVolver, c
               {t === 'mini' ? 'S' : t === 'medio' ? 'M' : 'L'}
             </button>
           ))}
-          <button type="button" onClick={() => setCompleta((c) => !c)} title={completa ? 'Salir de pantalla completa (Esc)' : 'Pantalla completa'} className="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-stone-300 hover:bg-stone-700">
+          <button type="button" onClick={() => setCompleta(!completa)} title={completa ? 'Salir de pantalla completa (Esc)' : 'Pantalla completa'} className="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-stone-300 hover:bg-stone-700">
             {completa ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
           </button>
-          <button type="button" onClick={() => { setCompleta(false); onVolver(); }} title="Volver a la sesión" className="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-stone-300 hover:bg-stone-700">
+          {modo === 'flotante' && <button type="button" onClick={() => { setCompleta(false); onVolver(); }} title="Volver a la sesión" className="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-stone-300 hover:bg-stone-700">
             <PanelBottomOpen className="h-3.5 w-3.5" />
-          </button>
-          <button type="button" onClick={() => { setCompleta(false); setMinimizada(true); }} title="Minimizar (la sesión sigue)" className="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-stone-300 hover:bg-stone-700">
+          </button>}
+          {modo === 'flotante' && <button type="button" onClick={() => { setCompleta(false); setMinimizada(true); }} title="Minimizar (la sesión sigue)" className="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-stone-300 hover:bg-stone-700">
             <Minus className="h-3.5 w-3.5" />
-          </button>
+          </button>}
         </div>
       )}
       {modo === 'minimizada' && (

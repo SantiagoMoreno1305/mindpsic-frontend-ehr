@@ -86,6 +86,7 @@ import {
   Building2,
   Copy,
   Link2,
+  Maximize2,
 } from 'lucide-react';
 import CalendarPanel, {
   normalizeStatus,
@@ -538,6 +539,7 @@ export default function PsychologistPortal({
   const [activeVideoCall, setActiveVideoCall] = useState<VideoSession | null>(null);
   // Hueco de la pestaña de video donde se acopla la ventana de la sesión (ver SesionFlotante).
   const anclaVideoRef = useRef<HTMLDivElement>(null);
+  const [sesionCompleta, setSesionCompleta] = useState(false);
 
   // ── "Conectar con MindHealth" se divide en dos sub-pestañas: la
   // videollamada (ya existía) y los códigos de registro a línea24/7 por
@@ -1151,15 +1153,26 @@ export default function PsychologistPortal({
 
           {videoSubTab === 'llamada' ? (
             <div className="relative">
+              {/* Fila propia encima de la videollamada: así los botones no tapan su contenido. */}
               {activeVideoCall && (
-                <button
-                  onClick={() => setActiveVideoCall(null)}
-                  className="absolute top-2 right-2 z-10 bg-stone-900 text-white text-xs px-3 py-1 rounded-lg hover:bg-stone-700 transition cursor-pointer"
-                >
-                  Cerrar sala
-                </button>
+                <div className="mb-2 flex flex-wrap items-center justify-end gap-2">
+                  <InviteToVideoSessionButton appointmentId={activeVideoCall.id} />
+                  <button
+                    type="button"
+                    onClick={() => setSesionCompleta(true)}
+                    className="bg-stone-900 text-white text-xs px-3 py-1.5 rounded-lg hover:bg-stone-700 transition cursor-pointer inline-flex items-center gap-1.5"
+                  >
+                    <Maximize2 className="h-3.5 w-3.5" /> Maximizar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveVideoCall(null)}
+                    className="bg-red-700 text-white text-xs px-3 py-1.5 rounded-lg hover:bg-red-800 transition cursor-pointer"
+                  >
+                    Cerrar sala
+                  </button>
+                </div>
               )}
-              <InviteToVideoSessionButton appointmentId={activeVideoCall?.id} />
               {/* Solo reserva el espacio: la videollamada vive en SesionFlotante (portal) para no
                   recargarse nunca, y se acopla aquí cuando esta pestaña está a la vista. */}
               <div ref={anclaVideoRef} className="w-full h-[600px]" />
@@ -1211,6 +1224,8 @@ export default function PsychologistPortal({
           haySesion={!!activeVideoCall}
           acoplada={activeTab === 'video' && videoSubTab === 'llamada'}
           ancla={anclaVideoRef}
+          completa={sesionCompleta}
+          onCompleta={setSesionCompleta}
           onVolver={() => { setVideoSubTab('llamada'); goToTab('video'); }}
         >
           <VideollamadaVercel llenar appointmentId={activeVideoCall?.id} emailUsuario={currentUser?.email} />
