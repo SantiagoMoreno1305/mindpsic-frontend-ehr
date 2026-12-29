@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Maximize2, Minimize2, PanelBottomOpen, X } from 'lucide-react';
+import { Maximize2, Minimize2, Minus, PanelBottomOpen, Video } from 'lucide-react';
 
 // Ventana de la sesión de video que acompaña al psicólogo por el EHR (2026-12-29), como Meet:
 //   · "acoplada": ocupa el hueco de la pestaña "Conectar con MindHealth" (el `ancla`).
@@ -33,7 +33,6 @@ interface SesionFlotanteProps {
   acoplada: boolean;
   ancla: React.RefObject<HTMLDivElement>;
   onVolver: () => void;
-  onCerrarSala: () => void;
   children: React.ReactNode;
 }
 
@@ -42,7 +41,7 @@ const limitar = (p: Pos, w: number, h: number): Pos => ({
   y: Math.min(Math.max(0, p.y), Math.max(0, window.innerHeight - h)),
 });
 
-export default function SesionFlotante({ haySesion, acoplada, ancla, onVolver, onCerrarSala, children }: SesionFlotanteProps) {
+export default function SesionFlotante({ haySesion, acoplada, ancla, onVolver, children }: SesionFlotanteProps) {
   const [tam, setTam] = useState<TamanoSesion>(() => {
     const g = localStorage.getItem(LS_TAM);
     return g === 'mini' || g === 'medio' || g === 'grande' ? g : 'mini';
@@ -51,6 +50,9 @@ export default function SesionFlotante({ haySesion, acoplada, ancla, onVolver, o
     try { const p = JSON.parse(localStorage.getItem(LS_POS) || 'null'); return p && Number.isFinite(p.x) && Number.isFinite(p.y) ? p : null; } catch { return null; }
   });
   const [completa, setCompleta] = useState(false);
+  // Minimizada: la ventana se esconde pero la llamada sigue viva (el iframe no se desmonta); solo queda
+  // una pastilla para volver a mostrarla. Se reinicia al volver a la pestaña de la sesión.
+  const [minimizada, setMinimizada] = useState(false);
   const [arrastrando, setArrastrando] = useState(false);
   const [rectAncla, setRectAncla] = useState<Rect | null>(null);
   const [, setViewport] = useState(0);
@@ -90,7 +92,7 @@ export default function SesionFlotante({ haySesion, acoplada, ancla, onVolver, o
     return () => window.removeEventListener('keydown', alTeclear);
   }, [completa]);
 
-  useEffect(() => { if (acoplada || !haySesion) setCompleta(false); }, [acoplada, haySesion]);
+  useEffect(() => { if (acoplada || !haySesion) { setCompleta(false); setMinimizada(false); } }, [acoplada, haySesion]);
   useEffect(() => { localStorage.setItem(LS_TAM, tam); }, [tam]);
 
   const esquinaPorDefecto = (): Pos => ({ x: window.innerWidth - dim.w - MARGEN, y: window.innerHeight - alto - MARGEN });
@@ -121,8 +123,11 @@ export default function SesionFlotante({ haySesion, acoplada, ancla, onVolver, o
   };
 
   let caja: React.CSSProperties;
-  let modo: 'acoplada' | 'flotante' | 'completa' | 'oculta';
-  if (flotante && completa) {
+  let modo: 'acoplada' | 'flotante' | 'completa' | 'minimizada' | 'oculta';
+  if (flotante && minimizada) {
+    modo = 'minimizada';
+    caja = { right: MARGEN, bottom: MARGEN, height: BARRA };
+  } else if (flotante && completa) {
     modo = 'completa';
     caja = { left: 0, top: 0, right: 0, bottom: 0 };
   } else if (flotante) {
@@ -141,7 +146,7 @@ export default function SesionFlotante({ haySesion, acoplada, ancla, onVolver, o
   return createPortal(
     <div
       style={{ position: 'fixed', ...caja, zIndex: modo === 'acoplada' ? 5 : 45, visibility: modo === 'oculta' ? 'hidden' : 'visible' }}
-      className={modo === 'acoplada' ? '' : 'overflow-hidden rounded-xl border border-stone-700 bg-[#1f1b18] shadow-2xl'}
+      className={modo === 'acoplada' ? '' : modo === 'minimizada' ? 'overflow-hidden rounded-full bg-stone-900 shadow-2xl' : 'overflow-hidden rounded-xl border border-stone-700 bg-[#1f1b18] shadow-2xl'}
       data-testid="sesion-flotante"
       data-modo={modo}
     >
@@ -169,13 +174,19 @@ export default function SesionFlotante({ haySesion, acoplada, ancla, onVolver, o
           <button type="button" onClick={() => { setCompleta(false); onVolver(); }} title="Volver a la sesión" className="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-stone-300 hover:bg-stone-700">
             <PanelBottomOpen className="h-3.5 w-3.5" />
           </button>
-          <button type="button" onClick={onCerrarSala} title="Cerrar sala" className="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-stone-300 hover:bg-red-700">
-            <X className="h-3.5 w-3.5" />
+          <button type="button" onClick={() => { setCompleta(false); setMinimizada(true); }} title="Minimizar (la sesión sigue)" className="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-stone-300 hover:bg-stone-700">
+            <Minus className="h-3.5 w-3.5" />
           </button>
         </div>
       )}
+      {modo === 'minimizada' && (
+        <button type="button" onClick={() => setMinimizada(false)} title="Mostrar la sesión" className="flex h-full cursor-pointer items-center gap-2 whitespace-nowrap px-4 text-xs font-semibold text-white hover:bg-stone-700">
+          <span className="h-2 w-2 animate-pulse rounded-full bg-red-500" aria-hidden="true" />
+          <Video className="h-3.5 w-3.5" /> Sesión en curso · Mostrar
+        </button>
+      )}
       {/* El iframe cede los eventos mientras se arrastra: si no, se "traga" el movimiento del puntero. */}
-      <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, top: conBarra ? BARRA : 0, pointerEvents: arrastrando ? 'none' : 'auto' }}>
+      <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, top: conBarra ? BARRA : 0, pointerEvents: arrastrando ? 'none' : 'auto', visibility: modo === 'minimizada' ? 'hidden' : 'visible' }}>
         {children}
       </div>
     </div>,

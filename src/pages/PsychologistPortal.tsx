@@ -1212,7 +1212,6 @@ export default function PsychologistPortal({
           acoplada={activeTab === 'video' && videoSubTab === 'llamada'}
           ancla={anclaVideoRef}
           onVolver={() => { setVideoSubTab('llamada'); goToTab('video'); }}
-          onCerrarSala={() => setActiveVideoCall(null)}
         >
           <VideollamadaVercel llenar appointmentId={activeVideoCall?.id} emailUsuario={currentUser?.email} />
         </SesionFlotante>
