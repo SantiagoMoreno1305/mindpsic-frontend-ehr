@@ -24,6 +24,7 @@ import DelegatedAppointmentModal, { prefetchSelectoresAgendamiento } from '../co
 import PacientesPanel from '../components/EHR/PacientesPanel';
 import MiPerfilPage from '../components/MiPerfilPage';
 import AccessCodesPanel from '../components/EHR/AccessCodesPanel';
+import HomeVisitsPanel from '../components/EHR/HomeVisitsPanel';
 import TariffsPanel from '../components/EHR/TariffsPanel';
 import ResearchProjectsPanel from '../components/EHR/ResearchProjectsPanel';
 import ApprovalsPanel from '../components/EHR/ApprovalsPanel';
@@ -93,7 +94,7 @@ import {
   Star
 } from 'lucide-react';
 
-type AdminTab = 'metrics' | 'video_admin' | 'advanced_docs' | 'patients' | 'clinical_history' | 'evaluations' | 'equipo' | 'convenios' | 'access_codes' | 'tariffs' | 'research_projects' | 'approvals' | 'billing_rips' | 'chat' | 'mi_perfil' | 'mi_plan' | 'satisfaction';
+type AdminTab = 'metrics' | 'video_admin' | 'advanced_docs' | 'patients' | 'clinical_history' | 'evaluations' | 'equipo' | 'home_visits' | 'convenios' | 'access_codes' | 'tariffs' | 'research_projects' | 'approvals' | 'billing_rips' | 'chat' | 'mi_perfil' | 'mi_plan' | 'satisfaction';
 
 // Esqueleto de carga (recarga completa, F5/Ctrl+R) por pestaña — agrupado
 // por FORMA de layout, no una variante por cada una de las 17 pestañas (ver
@@ -110,6 +111,7 @@ const ADMIN_TAB_SKELETON_VIEW: Record<AdminTab, SkeletonView> = {
   clinical_history: 'table',
   evaluations: 'table',
   equipo: 'table',
+  home_visits: 'table',
   convenios: 'table',
   access_codes: 'sidebar-only',
   tariffs: 'table',
@@ -1089,7 +1091,7 @@ export default function AdminPortal({ navRequest, onUserUpdated }: AdminPortalPr
   // Recuerda la última tab visitada entre recargas — sin esto, cualquier
   // refresh de página remonta el componente y activeTab vuelve a su default
   // ('metrics' / "Tablero Gerencial"), sin importar dónde estaba el usuario.
-  const ADMIN_TABS: AdminTab[] = ['metrics', 'video_admin', 'advanced_docs', 'patients', 'clinical_history', 'evaluations', 'equipo', 'convenios', 'access_codes', 'tariffs', 'research_projects', 'approvals', 'billing_rips', 'chat', 'mi_perfil', 'mi_plan', 'satisfaction'];
+  const ADMIN_TABS: AdminTab[] = ['metrics', 'video_admin', 'advanced_docs', 'patients', 'clinical_history', 'evaluations', 'equipo', 'home_visits', 'convenios', 'access_codes', 'tariffs', 'research_projects', 'approvals', 'billing_rips', 'chat', 'mi_perfil', 'mi_plan', 'satisfaction'];
   const [activeTab, setActiveTab] = useState<AdminTab>(() => {
     const saved = localStorage.getItem('mind_admin_active_tab');
     return (saved && (ADMIN_TABS as string[]).includes(saved)) ? (saved as AdminTab) : 'metrics';
@@ -2181,6 +2183,10 @@ export default function AdminPortal({ navRequest, onUserUpdated }: AdminPortalPr
           </button>
 
           {/* Convenios / Clientes Corporativos */}
+          <button onClick={() => goToTab('home_visits')} id="tab-adm-home-visits"
+            className={`w-full flex items-center p-3 px-4 transition-all duration-150 relative cursor-pointer ${activeTab === 'home_visits' ? 'bg-charcoal-900 text-white font-semibold' : 'hover:bg-slate-800 hover:text-white'}`}>
+            <CalendarPlus className="w-5 h-5 shrink-0" /><span className="ml-3 text-xs hidden md:block">Visitas a domicilio</span>
+          </button>
           <button
             onClick={() => goToTab('convenios')}
             id="tab-adm-convenios"
@@ -2969,6 +2975,7 @@ export default function AdminPortal({ navRequest, onUserUpdated }: AdminPortalPr
 
         {/* VIEW: PRUEBAS Y EVALUACIONES */}
         {activeTab === 'evaluations' && <AssessmentsPanel />}
+        {activeTab === 'home_visits' && <HomeVisitsPanel />}
 
         {/* VIEW: EQUIPO Y ACCESOS — Aprovisionamiento RBAC de Usuarios (Migrado) */}
         {activeTab === 'equipo' && (

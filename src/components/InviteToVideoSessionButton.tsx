@@ -99,7 +99,7 @@ const InviteToVideoSessionButton: React.FC<InviteToVideoSessionButtonProps> = ({
     <>
       <button
         onClick={openModal}
-        className="absolute top-2 right-28 z-10 bg-stone-900 text-white text-xs px-3 py-1 rounded-lg hover:bg-stone-700 transition cursor-pointer inline-flex items-center gap-1.5"
+        className="bg-stone-900 text-white text-xs px-3 py-1.5 rounded-lg hover:bg-stone-700 transition cursor-pointer inline-flex items-center gap-1.5"
       >
         <UserPlus className="h-3.5 w-3.5" /> Invitar a otro profesional
       </button>

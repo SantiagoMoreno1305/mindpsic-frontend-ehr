@@ -383,6 +383,14 @@ export default function DelegatedAppointmentModal({
   // mismo criterio que canManageStatus en PacientesPanel.tsx.
   const [isConsultaExterna, setIsConsultaExterna] = useState(false);
   const [savingConsultaExterna, setSavingConsultaExterna] = useState(false);
+  // Confirmación bloqueante antes de aplicar el cambio (decisión 2026-12-30):
+  // el toggle en sí NO toca el lote de sesiones vigente, pero si más adelante
+  // se autoriza un lote nuevo con el canal contrario, ESE lote se cierra y las
+  // sesiones sin usar no pasan al nuevo — ver recordNumberConCanal/
+  // applySessionAuthorization en patient.controller.js. Solo tiene sentido
+  // preguntar si hay algo en juego (un lote activo); guarda el valor destino
+  // (true/false) mientras se decide, null = diálogo cerrado.
+  const [confirmConsultaExternaValue, setConfirmConsultaExternaValue] = useState<boolean | null>(null);
   const [patientSearchTerm, setPatientSearchTerm] = useState('');
   const [patientSearchResults, setPatientSearchResults] = useState<PatientOption[]>([]);
   const [patientSearchLoading, setPatientSearchLoading] = useState(false);
@@ -1513,6 +1521,20 @@ export default function DelegatedAppointmentModal({
   const historyPatientName = `${selectedPatientFull?.firstName || scheduleSummary?.patient.firstName || ''} ${selectedPatientFull?.lastName || scheduleSummary?.patient.lastName || ''}`.trim();
   const historyChannel = (scheduleSummary?.patient.isConsultaExterna ?? isConsultaExterna) ? 'Consulta externa' : 'Convenio';
 
+  // Punto de entrada del checkbox: si hay un lote de sesiones vigente con
+  // algo en juego (saldo por usar, o libre), pide confirmación explícita
+  // antes de aplicar — el cambio de canal en sí no lo toca, pero deja a ese
+  // lote en riesgo de quedar congelado el día que se autorice uno nuevo del
+  // canal contrario (ver comentario de confirmConsultaExternaValue). Sin
+  // lote vigente no hay nada que explicar, se aplica directo.
+  const requestToggleConsultaExterna = (checked: boolean) => {
+    if (activeAuth) {
+      setConfirmConsultaExternaValue(checked);
+      return;
+    }
+    handleToggleConsultaExterna(checked);
+  };
+
   const handleToggleConsultaExterna = async (checked: boolean) => {
     if (!form.patientId) return;
     const previous = isConsultaExterna;
@@ -2007,7 +2029,7 @@ export default function DelegatedAppointmentModal({
                     type="checkbox"
                     checked={isConsultaExterna}
                     disabled={!canEditConsultaExterna || savingConsultaExterna}
-                    onChange={(e) => handleToggleConsultaExterna(e.target.checked)}
+                    onChange={(e) => requestToggleConsultaExterna(e.target.checked)}
                     className="h-4 w-4 shrink-0 rounded border-slate-300 accent-indigo-700 focus:ring-indigo-500"
                   />
                   <span>Consulta externa{savingConsultaExterna ? ' (guardando…)' : ''}</span>
@@ -2467,6 +2489,49 @@ export default function DelegatedAppointmentModal({
           onComplete={handleNewAgreementComplete}
           onOpenExisting={onViewPatientProfile ? (patientId) => { resetAndClose(); onViewPatientProfile(patientId); } : undefined}
         />
+      )}
+      {confirmConsultaExternaValue !== null && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/40 p-4" onClick={() => setConfirmConsultaExternaValue(null)}>
+          <div role="dialog" aria-modal="true" aria-labelledby="confirm-ce-title" onClick={(event) => event.stopPropagation()} className="w-full max-w-md rounded-2xl bg-white shadow-2xl">
+            <div className="flex items-start gap-3 border-b border-slate-200 px-6 py-5">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-amber-50 text-amber-600"><Info className="h-4.5 w-4.5" /></span>
+              <div>
+                <h3 id="confirm-ce-title" className="text-base font-bold text-slate-900">
+                  {confirmConsultaExternaValue ? '¿Marcar este episodio como Consulta externa?' : '¿Quitar la marca de Consulta externa?'}
+                </h3>
+                <p className="mt-0.5 text-sm text-slate-500">{form.corporateClient || 'Sin convenio'}</p>
+              </div>
+            </div>
+            <div className="space-y-3 px-6 py-5 text-sm leading-relaxed text-slate-600">
+              <p>
+                Esto <strong className="text-slate-900">no</strong> cierra ni borra el cupo de sesiones vigente — solo
+                cambia la marca administrativa y el indicativo &quot;(CE)&quot; de la historia clínica.
+              </p>
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3">
+                <p className="text-xs font-semibold text-slate-600">Lote vigente</p>
+                <p className="mt-0.5 font-bold text-amber-700">
+                  {isUnlimitedAuth ? 'Sesiones libres' : `${remainingSessions} sesiones disponibles`}
+                </p>
+              </div>
+              <p>
+                Si más adelante se autorizan sesiones nuevas bajo el canal contrario, este lote se{' '}
+                <strong className="text-slate-900">cerrará</strong> y se abrirá uno nuevo — las sesiones que queden
+                sin usar aquí <strong className="text-slate-900">no pasan</strong> al lote nuevo, quedan congeladas
+                en el historial.
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-6 py-4">
+              <button type="button" onClick={() => setConfirmConsultaExternaValue(null)} className="rounded-lg px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-50">Cancelar</button>
+              <button
+                type="button"
+                onClick={() => { handleToggleConsultaExterna(confirmConsultaExternaValue); setConfirmConsultaExternaValue(null); }}
+                className="rounded-lg bg-indigo-700 px-4 py-2 text-sm font-bold text-white hover:bg-indigo-800"
+              >
+                Entendido, continuar
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

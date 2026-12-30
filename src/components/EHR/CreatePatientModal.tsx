@@ -42,8 +42,8 @@
  */
 import { useState, useEffect, useCallback } from 'react';
 import {
-  X, UserPlus, Save, Loader2, User, Building2, HeartPulse, CalendarClock, BarChart3,
-  Stethoscope, MapPin, Check, Plus,
+  X, UserPlus, Save, Loader2, User, Building2, CalendarClock, BarChart3,
+  Stethoscope, MapPin, Check, Plus, Info,
 } from 'lucide-react';
 import { apiFetch } from '../../lib/apiClient';
 import { useCompanies } from '../../hooks/useCompanies';
@@ -275,7 +275,10 @@ function EpsPicker({ codigo, nombre, onChange }: { codigo: string; nombre: strin
   );
 }
 
-type TabKey = 'personal' | 'salud' | 'convenio' | 'fechas' | 'emergencia';
+// "fechas" (fechas y seguimiento de sesiones) solo aplica en modo edición —
+// ver armado de TABS más abajo. "emergencia" se fusionó dentro de "personal"
+// (decisión 2026-12-30), ya no es una pestaña propia.
+type TabKey = 'personal' | 'salud' | 'convenio' | 'fechas';
 
 export default function CreatePatientModal({ isOpen, onClose, patient, onCreated, onUpdated, userRole }: CreatePatientModalProps) {
   const isEditMode = !!patient;
@@ -287,6 +290,12 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
   // puede ELEGIR entre convenios existentes, no crear uno — esos registros
   // tienen implicaciones de facturación/tarifas que no son suyas para decidir.
   const canCreateCompany = userRole === 'CEO' || userRole === 'DIRECTIVO' || userRole === 'OPERATIVO';
+  // Corregir el número de historia de un paciente YA creado (decisión
+  // 2026-12-30) — mismo gate de rol que crear un convenio: es un
+  // identificador clínico oficial que ya puede estar referenciado en
+  // documentos/reportes, así que no cualquiera que edite la ficha debería
+  // poder tocarlo. El backend valida esto también (ver updatePatient).
+  const canCorrectRecordNumber = canCreateCompany;
 
   // ── Datos personales ──
   const [firstName, setFirstName] = useState('');
@@ -371,6 +380,17 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
   const [specialtyId, setSpecialtyId] = useState('');
   const [specialties, setSpecialties] = useState<SpecialtyOption[]>([]);
   const [relacion, setRelacion] = useState('');
+  // Consecutivo manual del n.º de historia (decisión 2026-12-30) — al crear:
+  // mientras se pone al día el historial de papel, quien da de alta puede
+  // escribir el consecutivo de la historia física en vez del automático.
+  // Vacío = sigue el automático de siempre (ver handleSubmit). Al editar un
+  // paciente ya existente, este mismo campo sirve para CORREGIRLO — oculto
+  // detrás de "correctingRecordNumber" (ver canCorrectRecordNumber) para no
+  // arriesgar un cambio accidental en cada guardado normal de la ficha.
+  const [recordSequence, setRecordSequence] = useState('');
+  const [recordNumberPreview, setRecordNumberPreview] = useState<{ seq: number; initials: string; shortCode: string; suffix: string } | null>(null);
+  const [loadingRecordNumberPreview, setLoadingRecordNumberPreview] = useState(false);
+  const [correctingRecordNumber, setCorrectingRecordNumber] = useState(false);
   // Convenio+relación se mantienen tal cual (companyId/agreementType/relacion
   // sin tocar) pero este episodio llega por Consulta Externa en vez del
   // canal corporativo habitual — mantiene el costo que ya se le venía
@@ -443,6 +463,14 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
   const [fechaFinalizacion, setFechaFinalizacion] = useState('');
   const [sessionStats, setSessionStats] = useState<SessionStats | null>(null);
   const [loadingSessionStats, setLoadingSessionStats] = useState(false);
+  // Lote de sesiones vigente (decisión 2026-12-30) — se usa para advertir
+  // antes de cambiar el convenio de un paciente ya creado: cambiar companyId
+  // desde este modal NO cierra ni traslada el lote abierto (solo
+  // applySessionAuthorization lo hace, al autorizar sesiones nuevas), así
+  // que el paciente puede quedar con un convenio visible distinto al que de
+  // verdad tiene sesiones pendientes — ver confirmCompanyChangeValue.
+  const [activeAuthorization, setActiveAuthorization] = useState<{ companyId: string; companyName: string; sessionsAuthorized: number | null; sessionsRemaining: number | null } | null>(null);
+  const [confirmCompanyChangeValue, setConfirmCompanyChangeValue] = useState<string | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -476,6 +504,28 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
     if (!isOpen) { setAgreementTypes([]); return; }
     fetchAgreementTypes(companyId);
   }, [isOpen, companyId, fetchAgreementTypes]);
+
+  // Sugerido del n.º de historia (decisión 2026-12-30) — al crear, siempre
+  // activo. Al editar, solo mientras se tiene abierto el corrector del número
+  // (ver canCorrectRecordNumber/correctingRecordNumber) — un paciente ya
+  // creado no necesita este cálculo en el resto de la edición normal. Se
+  // recalcula al cambiar convenio, nombre/apellido (definen las iniciales),
+  // Consulta Externa (el sufijo " (CE)") o relación (puede cambiar el código
+  // del convenio, ver resolveRecordShortCode).
+  useEffect(() => {
+    if (!isOpen || !companyId || (isEditMode && !correctingRecordNumber)) { setRecordNumberPreview(null); return; }
+    setLoadingRecordNumberPreview(true);
+    const timer = setTimeout(() => {
+      const params = new URLSearchParams({ companyId, firstName, lastName, isConsultaExterna: String(isConsultaExterna) });
+      if (relacion) params.set('relacion', relacion);
+      apiFetch(`/api/patients/record-number/preview?${params.toString()}`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => setRecordNumberPreview(data))
+        .catch(() => setRecordNumberPreview(null))
+        .finally(() => setLoadingRecordNumberPreview(false));
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [isOpen, isEditMode, correctingRecordNumber, companyId, firstName, lastName, isConsultaExterna, relacion]);
 
   // Catálogo de "Relación" — por TENANT, se carga una sola vez al abrir
   // (no depende de companyId, a diferencia de agreementType).
@@ -546,6 +596,11 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
     setFechaFinalizacion(patient.fechaFinalizacion ? patient.fechaFinalizacion.slice(0, 10) : '');
     setError(null);
     setDuplicatePatient(null);
+    // El corrector del número de historia arranca siempre cerrado — evita
+    // mostrar por accidente el consecutivo de un paciente distinto al
+    // reutilizar este mismo modal para abrir a otro.
+    setCorrectingRecordNumber(false);
+    setRecordSequence('');
   }, [isOpen, patient]);
 
   // Seguimiento de sesiones — solo en modo edición (un paciente nuevo no
@@ -555,13 +610,14 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
   useEffect(() => {
     if (!isOpen || !patient) {
       setSessionStats(null);
+      setActiveAuthorization(null);
       return;
     }
     setLoadingSessionStats(true);
     apiFetch(`/api/patients/${patient.id}/schedule-summary`)
       .then(res => res.ok ? res.json() : null)
       .then(data => {
-        if (!data) { setSessionStats(null); return; }
+        if (!data) { setSessionStats(null); setActiveAuthorization(null); return; }
         const appointments: { status: string }[] = Array.isArray(data.appointments) ? data.appointments : [];
         setSessionStats({
           aprobadas: data.activeAuthorization?.sessionsAuthorized ?? null,
@@ -570,8 +626,14 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
           canceladas: appointments.filter(a => a.status === 'Cancelada').length,
           pendientes: appointments.filter(a => a.status === 'Pendiente' || a.status === 'Confirmada').length,
         });
+        setActiveAuthorization(data.activeAuthorization ? {
+          companyId: data.activeAuthorization.companyId,
+          companyName: data.activeAuthorization.companyName,
+          sessionsAuthorized: data.activeAuthorization.sessionsAuthorized,
+          sessionsRemaining: data.sessionsRemaining ?? null,
+        } : null);
       })
-      .catch(() => setSessionStats(null))
+      .catch(() => { setSessionStats(null); setActiveAuthorization(null); })
       .finally(() => setLoadingSessionStats(false));
   }, [isOpen, patient]);
 
@@ -674,6 +736,9 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
     setAgreementTypeCreateError(null);
     setSpecialtyId('');
     setRelacion('');
+    setRecordSequence('');
+    setRecordNumberPreview(null);
+    setCorrectingRecordNumber(false);
     setIsCreatingRelationType(false);
     setNewRelationTypeName('');
     setRelationTypeCreateError(null);
@@ -682,6 +747,8 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
     setFechaAgendamiento('');
     setFechaFinalizacion('');
     setSessionStats(null);
+    setActiveAuthorization(null);
+    setConfirmCompanyChangeValue(null);
     setError(null);
     setDuplicatePatient(null);
     setInitialSessionsLibres(false);
@@ -699,6 +766,22 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
     setVerifyingInitialCode(false);
     setInitialSessionsError(null);
     setInitialSessionsSuccessMsg(null);
+  }
+
+  // Punto de entrada del selector de convenio: si el paciente ya existe y
+  // tiene un lote de sesiones vigente, pide confirmación explícita antes de
+  // aplicar el cambio al formulario — editar companyId no cierra ni traslada
+  // ese lote (ver comentario de activeAuthorization), así que el usuario
+  // debe saberlo antes de guardar, no después de perder el remanente sin
+  // aviso. Si no hay lote vigente, o el valor no cambia realmente, no hay
+  // nada que explicar y se aplica directo.
+  function requestCompanyChange(newCompanyId: string) {
+    if (isEditMode && activeAuthorization && newCompanyId !== companyId) {
+      setConfirmCompanyChangeValue(newCompanyId);
+      return;
+    }
+    setCompanyId(newCompanyId);
+    setAgreementType('');
   }
 
   function handleClose() {
@@ -811,12 +894,12 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
       return;
     }
     if (emergencyContactTelefono.trim() && emergencyContactTelefono.trim().length !== 10) {
-      setActiveTab('emergencia');
+      setActiveTab('personal');
       setError('El teléfono de contacto de emergencia debe tener exactamente 10 dígitos.');
       return;
     }
     if (requiereRepresentanteLegal && !legalRepSameAsEmergency && legalRep1Telefono.trim() && legalRep1Telefono.trim().length !== 10) {
-      setActiveTab('emergencia');
+      setActiveTab('personal');
       setError('El teléfono del representante legal debe tener exactamente 10 dígitos.');
       return;
     }
@@ -871,6 +954,10 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
             relacion: relacion || null,
             tipoAtencion: tipoAtencion || null,
             isConsultaExterna,
+            // Corrección del número de historia (decisión 2026-12-30) — solo
+            // se manda si se abrió el corrector Y se escribió algo; si no, el
+            // backend no toca el recordNumber ya asignado.
+            recordSequence: (correctingRecordNumber && recordSequence.trim()) ? recordSequence.trim() : undefined,
             fechaSolicitud: fechaSolicitud || null,
             fechaAgendamiento: fechaAgendamiento || null,
             fechaFinalizacion: fechaFinalizacion || null,
@@ -878,6 +965,13 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
         });
         if (!res.ok) {
           const errBody = await res.json().catch(() => ({}));
+          // El consecutivo corregido a mano ya está en uso bajo este convenio
+          // — se vuelve a la pestaña donde está el corrector para que se vea
+          // el error junto al número que lo causó.
+          if (errBody.code === 'DUPLICATE_RECORD_NUMBER') {
+            setActiveTab('convenio');
+            throw new Error(errBody.error);
+          }
           throw new Error(errBody.error || `HTTP ${res.status}`);
         }
         const updated = await res.json();
@@ -952,6 +1046,9 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
           relacion: relacion || undefined,
           tipoAtencion: tipoAtencion || undefined,
           isConsultaExterna,
+          // Consecutivo manual del n.º de historia (decisión 2026-12-30) —
+          // vacío = sigue el automático de siempre, ver record-number-preview.
+          recordSequence: recordSequence.trim() || undefined,
           fechaSolicitud: fechaSolicitud || undefined,
           fechaAgendamiento: fechaAgendamiento || undefined,
           fechaFinalizacion: fechaFinalizacion || undefined,
@@ -965,6 +1062,14 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
         // original. En vez de un error genérico, se ofrece reactivarlo.
         if (errBody.code === 'DUPLICATE_DOCUMENT' && errBody.existingPatient) {
           setDuplicatePatient(errBody.existingPatient);
+          return;
+        }
+        // El consecutivo manual escrito a mano ya está en uso bajo este
+        // convenio — se vuelve a la pestaña donde está el campo para que se
+        // vea el error junto al número que lo causó.
+        if (errBody.code === 'DUPLICATE_RECORD_NUMBER') {
+          setActiveTab('convenio');
+          setError(errBody.error);
           return;
         }
         throw new Error(errBody.error || `HTTP ${res.status}`);
@@ -1251,20 +1356,31 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
 
   const age = calculateAge(birthDate);
 
+  // "Fechas y seguimiento" solo aplica en modo edición — en creación las
+  // fechas se autocompletan solas y no hay sesiones todavía que mostrar
+  // (decisión 2026-12-30). "Contacto de emergencia" ya no es una pestaña
+  // propia, ver dentro de "Datos personales".
   const TABS: { key: TabKey; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { key: 'personal', label: 'Datos personales', icon: User },
     { key: 'salud', label: 'Salud y residencia', icon: Stethoscope },
     { key: 'convenio', label: 'Convenio y atención', icon: Building2 },
-    { key: 'fechas', label: 'Fechas y seguimiento', icon: CalendarClock },
-    { key: 'emergencia', label: 'Contacto de emergencia', icon: HeartPulse },
+    ...(isEditMode ? [{ key: 'fechas' as const, label: 'Fechas y seguimiento', icon: CalendarClock }] : []),
   ];
+  const activeTabIndex = Math.max(0, TABS.findIndex((t) => t.key === activeTab));
+  const activeTabInfo = TABS[activeTabIndex];
+  const isLastTab = activeTabIndex === TABS.length - 1;
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4 backdrop-blur-xs sm:p-6"
       onClick={(e) => { if (e.target === e.currentTarget && !submitting) handleClose(); }}
     >
-      <div className="relative my-auto flex max-h-[92vh] w-full max-w-3xl flex-col rounded-2xl border border-slate-200 bg-white shadow-xl">
+      {/* Alto fijo (no max-height) — decisión 2026-12-30: con solo un tope
+          máximo, el modal se encogía o crecía según cuánto contenido tuviera
+          CADA sección, y saltaba de tamaño al cambiar entre pestañas. Con
+          alto fijo, el que cambia es el scroll interno de la columna de
+          contenido, no el modal entero. */}
+      <div className="relative my-auto flex h-[min(92vh,46rem)] w-full max-w-4xl flex-col rounded-2xl border border-slate-200 bg-white shadow-xl">
         <div className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-100 px-6 py-4">
           <div>
             <h2 className="text-lg font-bold tracking-tight text-charcoal-900">
@@ -1273,7 +1389,7 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
             <p className="mt-0.5 text-sm text-slate-500">
               {isEditMode
                 ? `Actualiza los datos de ${patient?.firstName} ${patient?.lastName}.`
-                : 'Registre la ficha completa del paciente — estos datos se precargan luego en su Valoración Individual.'}
+                : 'Los datos se precargarán en su valoración individual.'}
             </p>
           </div>
           <button
@@ -1285,30 +1401,78 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
           </button>
         </div>
 
-        {/* Pestañas tipo píldora — nada de un formulario largo con scroll infinito */}
-        <div className="flex shrink-0 flex-wrap gap-2 border-b border-slate-100 px-6 py-3">
-          {TABS.map(({ key, label, icon: Icon }) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setActiveTab(key)}
-              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                activeTab === key
-                  ? 'bg-charcoal-900 text-white'
-                  : 'border border-slate-200 bg-white text-slate-500 hover:border-toast-300 hover:text-charcoal-900'
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              {label}
-            </button>
-          ))}
-        </div>
-
         <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
-          <div className="flex-1 overflow-y-auto px-6 py-5">
+          <div className="flex min-h-0 flex-1">
+            {/* ── Barra lateral de secciones — reemplaza las pestañas tipo
+                píldora (decisión 2026-12-30, mismo diseño para crear y editar).
+                Cambiar de sección conserva los datos de las demás: no es un
+                wizard lineal, "Guardar" siempre está disponible. ──────────── */}
+            <div className="hidden w-60 shrink-0 flex-col overflow-y-auto border-r border-slate-100 bg-slate-50/60 p-3 sm:flex">
+              <p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-wide text-slate-400">Secciones de la ficha</p>
+              <div className="flex flex-col gap-1">
+                {TABS.map(({ key, label }, idx) => {
+                  const isActive = activeTab === key;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setActiveTab(key)}
+                      className={`flex items-start gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition-colors cursor-pointer ${
+                        isActive ? 'border border-toast-200 bg-toast-50' : 'border border-transparent hover:bg-white'
+                      }`}
+                    >
+                      <span
+                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${
+                          isActive ? 'bg-toast-500 text-white' : 'bg-slate-200 text-slate-500'
+                        }`}
+                      >
+                        {idx + 1}
+                      </span>
+                      <span>
+                        <span className={`block text-sm font-semibold ${isActive ? 'text-charcoal-900' : 'text-slate-600'}`}>{label}</span>
+                        {isActive && <span className="block text-[10.5px] font-semibold text-toast-500">En edición</span>}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="mt-3 flex items-start gap-1.5 px-2 text-[10.5px] leading-snug text-slate-400">
+                <Info className="mt-px h-3 w-3 shrink-0" />
+                Al cambiar de sección se conservan los datos.
+              </p>
+            </div>
+
+            {/* Pestañas tipo píldora — fallback para pantallas angostas donde la barra lateral se oculta */}
+            <div className="flex shrink-0 flex-wrap gap-2 border-b border-slate-100 px-6 py-3 sm:hidden">
+              {TABS.map(({ key, label, icon: Icon }) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setActiveTab(key)}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                    activeTab === key
+                      ? 'bg-charcoal-900 text-white'
+                      : 'border border-slate-200 bg-white text-slate-500 hover:border-toast-300 hover:text-charcoal-900'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className="hidden shrink-0 items-center justify-between border-b border-slate-100 px-6 py-3 sm:flex">
+                <h3 className="text-sm font-bold text-charcoal-900">{activeTabInfo?.label}</h3>
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                  Sección {activeTabIndex + 1} de {TABS.length}
+                </span>
+              </div>
+              <div className="flex-1 overflow-y-auto px-6 py-5">
 
             {/* ── Pestaña: Datos personales ───────────────────────────────── */}
             {activeTab === 'personal' && (
+              <div>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
                   <label htmlFor="patient-firstName" className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">
@@ -1499,392 +1663,10 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
                   )}
                 </div>
               </div>
-            )}
 
-            {/* ── Pestaña: Salud y residencia ─────────────────────────────── */}
-            {activeTab === 'salud' && (
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div className="sm:col-span-2">
-                  <FieldLabel>Entidad prestadora de servicios de salud (EPS)</FieldLabel>
-                  <EpsPicker codigo={epsCodigo} nombre={epsNombre} onChange={(c, n) => { setEpsCodigo(c); setEpsNombre(n); }} />
-                </div>
-                <div>
-                  <FieldLabel>Régimen de salud</FieldLabel>
-                  <select value={regimenSalud} onChange={(e) => setRegimenSalud(e.target.value)} className={SELECT_CLASS}>
-                    <option value="">Sin especificar</option>
-                    {REGIMEN_OPTIONS.map((r) => <option key={r} value={r}>{r}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <FieldLabel>Estrato</FieldLabel>
-                  <select value={estrato} onChange={(e) => setEstrato(e.target.value)} className={SELECT_CLASS}>
-                    <option value="">Sin especificar</option>
-                    {ESTRATO_OPTIONS.map((n) => <option key={n} value={n}>{n}</option>)}
-                  </select>
-                </div>
-                <div className="sm:col-span-2">
-                  <FieldLabel>Dirección de residencia</FieldLabel>
-                  <input
-                    value={direccionResidencia}
-                    onChange={(e) => setDireccionResidencia(e.target.value)}
-                    placeholder="Ej. Calle 10 # 5-23"
-                    className={INPUT_CLASS}
-                  />
-                </div>
-                <div>
-                  <FieldLabel>Residencia — Departamento</FieldLabel>
-                  <select
-                    value={departamentoResidencia}
-                    onChange={(e) => { setDepartamentoResidencia(e.target.value); setCiudadResidencia(''); }}
-                    className={SELECT_CLASS}
-                  >
-                    <option value="">Sin especificar</option>
-                    {DEPARTAMENTOS_ORDENADOS.map((d) => <option key={d} value={d}>{d}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <FieldLabel>Residencia — Ciudad / Municipio</FieldLabel>
-                  <select
-                    value={ciudadResidencia}
-                    onChange={(e) => setCiudadResidencia(e.target.value)}
-                    disabled={!departamentoResidencia}
-                    className={`${SELECT_CLASS} disabled:cursor-not-allowed disabled:opacity-60`}
-                  >
-                    <option value="">{departamentoResidencia ? 'Sin especificar' : 'Seleccione primero el departamento'}</option>
-                    {(departamentoResidencia ? (COLOMBIA_DEPARTAMENTOS[departamentoResidencia] ?? []) : []).map((c) => (
-                      <option key={c} value={c}>{c}</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <FieldLabel>Barrio</FieldLabel>
-                  <input
-                    value={barrio}
-                    onChange={(e) => setBarrio(e.target.value)}
-                    placeholder="Ej. El Poblado"
-                    className={INPUT_CLASS}
-                  />
-                </div>
-              </div>
-            )}
-
-            {/* ── Pestaña: Convenio y atención ─────────────────────────────── */}
-            {activeTab === 'convenio' && (
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <div className="mb-1.5 flex items-center justify-between">
-                    <FieldLabel required>Convenio / Cliente corporativo</FieldLabel>
-                    {canCreateCompany && !isCreatingCompany && (
-                      <button
-                        type="button"
-                        onClick={() => { setIsCreatingCompany(true); setCompanyCreateError(null); }}
-                        className="mb-1.5 inline-flex items-center gap-1 text-[11px] font-bold text-toast-500 transition-colors hover:text-toast-600 cursor-pointer"
-                      >
-                        <Plus className="h-3 w-3" /> Crear nuevo convenio
-                      </button>
-                    )}
-                  </div>
-
-                  {isCreatingCompany ? (
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="text"
-                          autoFocus
-                          value={newCompanyName}
-                          onChange={(e) => setNewCompanyName(e.target.value)}
-                          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleCreateCompany(); } }}
-                          placeholder="Nombre del convenio / cliente corporativo..."
-                          className={INPUT_CLASS}
-                        />
-                        <button
-                          type="button"
-                          onClick={handleCreateCompany}
-                          disabled={savingCompany || !newCompanyName.trim()}
-                          className="shrink-0 rounded-lg bg-charcoal-900 px-3 py-2.5 text-xs font-bold text-white transition-colors hover:bg-charcoal-800 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
-                        >
-                          {savingCompany ? '...' : 'Guardar'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => { setIsCreatingCompany(false); setNewCompanyName(''); setCompanyCreateError(null); }}
-                          disabled={savingCompany}
-                          className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-400 transition-colors hover:bg-slate-50 hover:text-slate-600 cursor-pointer"
-                        >
-                          <X className="h-4 w-4" />
-                        </button>
-                      </div>
-                      {companyCreateError && (
-                        <p className="mt-1.5 text-xs font-medium text-rose-600">{companyCreateError}</p>
-                      )}
-                      <p className="mt-1.5 text-[11px] text-slate-400">
-                        Solo el nombre — tarifas, tipos de convenio y datos de contacto se completan después desde "Convenios".
-                      </p>
-                    </div>
-                  ) : (
-                    <select
-                      value={companyId}
-                      onChange={(e) => { setCompanyId(e.target.value); setAgreementType(''); }}
-                      disabled={loadingCompanies}
-                      className={SELECT_CLASS}
-                    >
-                      <option value="">Selecciona un convenio / cliente corporativo</option>
-                      {companies.map((c) => (
-                        <option key={c.id} value={c.id}>{c.name}</option>
-                      ))}
-                    </select>
-                  )}
-                </div>
-                <div>
-                  <div className="mb-1.5 flex items-center justify-between">
-                    <FieldLabel>Tipo de convenio</FieldLabel>
-                    {companyId && !isCreatingAgreementType && (
-                      <button
-                        type="button"
-                        onClick={() => { setIsCreatingAgreementType(true); setAgreementTypeCreateError(null); }}
-                        className="mb-1.5 inline-flex items-center gap-1 text-[11px] font-bold text-toast-500 transition-colors hover:text-toast-600 cursor-pointer"
-                      >
-                        <Plus className="h-3 w-3" /> Crear nuevo tipo
-                      </button>
-                    )}
-                  </div>
-
-                  {isCreatingAgreementType ? (
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="text"
-                          autoFocus
-                          value={newAgreementTypeName}
-                          onChange={(e) => setNewAgreementTypeName(e.target.value)}
-                          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleCreateAgreementType(); } }}
-                          placeholder="Nombre del tipo de convenio..."
-                          className={INPUT_CLASS}
-                        />
-                        <button
-                          type="button"
-                          onClick={handleCreateAgreementType}
-                          disabled={savingAgreementType || !newAgreementTypeName.trim()}
-                          className="shrink-0 rounded-lg bg-charcoal-900 px-3 py-2.5 text-xs font-bold text-white transition-colors hover:bg-charcoal-800 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
-                        >
-                          {savingAgreementType ? '...' : 'Guardar'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => { setIsCreatingAgreementType(false); setNewAgreementTypeName(''); setAgreementTypeCreateError(null); }}
-                          disabled={savingAgreementType}
-                          className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-400 transition-colors hover:bg-slate-50 hover:text-slate-600 cursor-pointer"
-                        >
-                          <X className="h-4 w-4" />
-                        </button>
-                      </div>
-                      {agreementTypeCreateError && (
-                        <p className="mt-1.5 text-xs font-medium text-rose-600">{agreementTypeCreateError}</p>
-                      )}
-                      <p className="mt-1.5 text-[11px] text-slate-400">
-                        Queda asociado a "{companies.find((c) => c.id === companyId)?.name}" — otros convenios no lo verán.
-                      </p>
-                    </div>
-                  ) : (
-                    <select
-                      value={agreementType}
-                      onChange={(e) => setAgreementType(e.target.value)}
-                      disabled={!companyId}
-                      title={!companyId ? 'Elige primero un convenio / cliente corporativo.' : undefined}
-                      className={`${SELECT_CLASS} disabled:cursor-not-allowed disabled:opacity-60`}
-                    >
-                      <option value="">Sin especificar</option>
-                      {agreementTypes.map((t) => (
-                        <option key={t.id} value={t.name}>{t.name}</option>
-                      ))}
-                    </select>
-                  )}
-                </div>
-                <div>
-                  <FieldLabel>Especialidad</FieldLabel>
-                  <select value={specialtyId} onChange={(e) => setSpecialtyId(e.target.value)} className={SELECT_CLASS}>
-                    <option value="">Sin especificar</option>
-                    {specialties.map((s) => (
-                      <option key={s.id} value={s.id}>{s.name}</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <div className="mb-1.5 flex items-center justify-between">
-                    <FieldLabel>Relación</FieldLabel>
-                    {!isCreatingRelationType && (
-                      <button
-                        type="button"
-                        onClick={() => { setIsCreatingRelationType(true); setRelationTypeCreateError(null); }}
-                        className="mb-1.5 inline-flex items-center gap-1 text-[11px] font-bold text-toast-500 transition-colors hover:text-toast-600 cursor-pointer"
-                      >
-                        <Plus className="h-3 w-3" /> Crear nuevo tipo
-                      </button>
-                    )}
-                  </div>
-
-                  {isCreatingRelationType ? (
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="text"
-                          autoFocus
-                          value={newRelationTypeName}
-                          onChange={(e) => setNewRelationTypeName(e.target.value)}
-                          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleCreateRelationType(); } }}
-                          placeholder="Nombre de la relación..."
-                          className={INPUT_CLASS}
-                        />
-                        <button
-                          type="button"
-                          onClick={handleCreateRelationType}
-                          disabled={savingRelationType || !newRelationTypeName.trim()}
-                          className="shrink-0 rounded-lg bg-charcoal-900 px-3 py-2.5 text-xs font-bold text-white transition-colors hover:bg-charcoal-800 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
-                        >
-                          {savingRelationType ? '...' : 'Guardar'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => { setIsCreatingRelationType(false); setNewRelationTypeName(''); setRelationTypeCreateError(null); }}
-                          disabled={savingRelationType}
-                          className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-400 transition-colors hover:bg-slate-50 hover:text-slate-600 cursor-pointer"
-                        >
-                          <X className="h-4 w-4" />
-                        </button>
-                      </div>
-                      {relationTypeCreateError && (
-                        <p className="mt-1.5 text-xs font-medium text-rose-600">{relationTypeCreateError}</p>
-                      )}
-                      <p className="mt-1.5 text-[11px] text-slate-400">
-                        Queda disponible para cualquier paciente de este tenant, no solo este convenio.
-                      </p>
-                    </div>
-                  ) : (
-                    <select value={relacion} onChange={(e) => setRelacion(e.target.value)} className={SELECT_CLASS}>
-                      <option value="">Sin especificar</option>
-                      {relationTypes.map((r) => <option key={r.id} value={r.name}>{r.name}</option>)}
-                    </select>
-                  )}
-                </div>
-                <div>
-                  <FieldLabel>Tipo de atención</FieldLabel>
-                  <select value={tipoAtencion} onChange={(e) => setTipoAtencion(e.target.value)} className={SELECT_CLASS}>
-                    <option value="">Sin especificar</option>
-                    {TIPO_ATENCION_OPTIONS.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
-                  </select>
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
-                    <input
-                      type="checkbox"
-                      checked={isConsultaExterna}
-                      onChange={(e) => setIsConsultaExterna(e.target.checked)}
-                      className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 text-toast-500 focus:ring-toast-400"
-                    />
-                    <span>
-                      <span className="block text-xs font-bold text-charcoal-900">¿Consulta externa?</span>
-                      <span className="mt-0.5 block text-[11px] text-slate-500">
-                        El convenio y la relación de arriba se mantienen sin cambios — solo marca que este
-                        episodio llegó por Consulta Externa en vez del canal corporativo, para mantener el
-                        costo que se le venía manejando y agregar el indicativo &quot;(CE)&quot; a la historia clínica.
-                      </span>
-                    </span>
-                  </label>
-                </div>
-                <div className="sm:col-span-2">
-                  <FieldLabel>Psicólogo asignado</FieldLabel>
-                  <select
-                    value={psychologistId}
-                    onChange={(e) => setPsychologistId(e.target.value)}
-                    disabled={loadingSpecialists}
-                    className={SELECT_CLASS}
-                  >
-                    <option value="">Sin asignar (se define después)</option>
-                    {specialists.map((s) => (
-                      <option key={s.id} value={s.id}>{s.name}</option>
-                    ))}
-                  </select>
-                  <p className="mt-1 text-[10.5px] text-slate-400">Opcional — si no lo eliges ahora, se asignará automáticamente al agendar la primera cita.</p>
-                </div>
-                {!isEditMode && canAttemptInitialSessions && (
-                  <div className="sm:col-span-2">
-                    <FieldLabel>Sesiones iniciales (opcional)</FieldLabel>
-                    <div className="flex items-center gap-2">
-                      {initialSessionsLibres ? (
-                        <div className="flex-1 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2.5 text-sm font-semibold text-emerald-700">Libres (sin tope)</div>
-                      ) : (
-                        <input
-                          type="number" min={1}
-                          value={initialSessionsCount}
-                          onChange={(e) => setInitialSessionsCount(e.target.value)}
-                          placeholder="Ej. 3"
-                          disabled={!companyId}
-                          className={`${INPUT_CLASS} disabled:cursor-not-allowed disabled:opacity-60`}
-                        />
-                      )}
-                      <label className="flex shrink-0 items-center gap-1.5 text-[11px] font-medium text-slate-500">
-                        <input
-                          type="checkbox" checked={initialSessionsLibres}
-                          onChange={(e) => { setInitialSessionsLibres(e.target.checked); if (e.target.checked) setInitialSessionsCount(''); }}
-                          disabled={!companyId}
-                        />
-                        Libres
-                      </label>
-                    </div>
-                    <p className="mt-1 text-[10.5px] text-slate-400">
-                      {companyId
-                        ? 'Al guardar, se te pedirá confirmar la autorización — mismo control de dos personas que al agendar (o aplicación directa si tienes el permiso de autoautorizar). Déjalo vacío para autorizarlo después desde "Agendar cita".'
-                        : 'Elige primero un convenio para poder autorizar sesiones.'}
-                    </p>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* ── Pestaña: Fechas y seguimiento ────────────────────────────── */}
-            {activeTab === 'fechas' && (
-              <div className="space-y-5">
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                  <div>
-                    <FieldLabel>Fecha de solicitud</FieldLabel>
-                    <input type="date" value={fechaSolicitud} onChange={(e) => setFechaSolicitud(e.target.value)} className={INPUT_CLASS} />
-                  </div>
-                  <div>
-                    <FieldLabel>Fecha de agendamiento</FieldLabel>
-                    <input type="date" value={fechaAgendamiento} onChange={(e) => setFechaAgendamiento(e.target.value)} className={INPUT_CLASS} />
-                    <p className="mt-1 text-[10.5px] text-slate-400">Se completa sola con la primera cita agendada.</p>
-                  </div>
-                  <div>
-                    <FieldLabel>Fecha de finalización</FieldLabel>
-                    <input type="date" value={fechaFinalizacion} onChange={(e) => setFechaFinalizacion(e.target.value)} className={INPUT_CLASS} />
-                    <p className="mt-1 text-[10.5px] text-slate-400">Se completa sola al cerrar el proceso.</p>
-                  </div>
-                </div>
-
-                {isEditMode && (sessionStats || loadingSessionStats) && (
-                  <div className="border-t border-slate-100 pt-4">
-                    <div className="mb-3 flex items-center gap-2">
-                      <span className="flex h-6 w-6 items-center justify-center rounded-md bg-toast-50 text-toast-500">
-                        <BarChart3 className="h-3.5 w-3.5" />
-                      </span>
-                      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Seguimiento de sesiones</p>
-                      {loadingSessionStats && <Loader2 className="h-3 w-3 animate-spin text-slate-400" />}
-                    </div>
-                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
-                      <SessionStatCard label="Aprobadas" value={sessionStats?.aprobadas ?? null} tone="neutral" />
-                      <SessionStatCard label="Cumplidas" value={sessionStats?.cumplidas ?? 0} tone="success" />
-                      <SessionStatCard label="Reprogramadas" value={sessionStats?.reprogramadas ?? 0} tone="warning" />
-                      <SessionStatCard label="Canceladas" value={sessionStats?.canceladas ?? 0} tone="danger" />
-                      <SessionStatCard label="Pendientes" value={sessionStats?.pendientes ?? 0} tone="neutral" />
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* ── Pestaña: Contacto de emergencia ──────────────────────────── */}
-            {activeTab === 'emergencia' && (
-              <div>
+              {/* ── Contacto de emergencia — fusionado aquí (decisión 2026-12-30),
+                  ya no es una pestaña aparte ──────────────────────────────── */}
+              <div className="mt-6 border-t border-slate-100 pt-5">
                 <div className="mb-3 flex items-center gap-2">
                   <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                     {isEditMode ? 'Contacto de emergencia' : 'Contacto de emergencia (opcional)'}
@@ -2062,6 +1844,466 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
                   )}
                 </div>
               </div>
+              </div>
+            )}
+
+            {/* ── Pestaña: Salud y residencia ─────────────────────────────── */}
+            {activeTab === 'salud' && (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="sm:col-span-2">
+                  <FieldLabel>Entidad prestadora de servicios de salud (EPS)</FieldLabel>
+                  <EpsPicker codigo={epsCodigo} nombre={epsNombre} onChange={(c, n) => { setEpsCodigo(c); setEpsNombre(n); }} />
+                </div>
+                <div>
+                  <FieldLabel>Régimen de salud</FieldLabel>
+                  <select value={regimenSalud} onChange={(e) => setRegimenSalud(e.target.value)} className={SELECT_CLASS}>
+                    <option value="">Sin especificar</option>
+                    {REGIMEN_OPTIONS.map((r) => <option key={r} value={r}>{r}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <FieldLabel>Estrato</FieldLabel>
+                  <select value={estrato} onChange={(e) => setEstrato(e.target.value)} className={SELECT_CLASS}>
+                    <option value="">Sin especificar</option>
+                    {ESTRATO_OPTIONS.map((n) => <option key={n} value={n}>{n}</option>)}
+                  </select>
+                </div>
+                <div className="sm:col-span-2">
+                  <FieldLabel>Dirección de residencia</FieldLabel>
+                  <input
+                    value={direccionResidencia}
+                    onChange={(e) => setDireccionResidencia(e.target.value)}
+                    placeholder="Ej. Calle 10 # 5-23"
+                    className={INPUT_CLASS}
+                  />
+                </div>
+                <div>
+                  <FieldLabel>Residencia — Departamento</FieldLabel>
+                  <select
+                    value={departamentoResidencia}
+                    onChange={(e) => { setDepartamentoResidencia(e.target.value); setCiudadResidencia(''); }}
+                    className={SELECT_CLASS}
+                  >
+                    <option value="">Sin especificar</option>
+                    {DEPARTAMENTOS_ORDENADOS.map((d) => <option key={d} value={d}>{d}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <FieldLabel>Residencia — Ciudad / Municipio</FieldLabel>
+                  <select
+                    value={ciudadResidencia}
+                    onChange={(e) => setCiudadResidencia(e.target.value)}
+                    disabled={!departamentoResidencia}
+                    className={`${SELECT_CLASS} disabled:cursor-not-allowed disabled:opacity-60`}
+                  >
+                    <option value="">{departamentoResidencia ? 'Sin especificar' : 'Seleccione primero el departamento'}</option>
+                    {(departamentoResidencia ? (COLOMBIA_DEPARTAMENTOS[departamentoResidencia] ?? []) : []).map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <FieldLabel>Barrio</FieldLabel>
+                  <input
+                    value={barrio}
+                    onChange={(e) => setBarrio(e.target.value)}
+                    placeholder="Ej. El Poblado"
+                    className={INPUT_CLASS}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* ── Pestaña: Convenio y atención ─────────────────────────────── */}
+            {activeTab === 'convenio' && (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <FieldLabel required>Convenio / Cliente corporativo</FieldLabel>
+                    {canCreateCompany && !isCreatingCompany && (
+                      <button
+                        type="button"
+                        onClick={() => { setIsCreatingCompany(true); setCompanyCreateError(null); }}
+                        className="mb-1.5 inline-flex items-center gap-1 text-[11px] font-bold text-toast-500 transition-colors hover:text-toast-600 cursor-pointer"
+                      >
+                        <Plus className="h-3 w-3" /> Crear nuevo convenio
+                      </button>
+                    )}
+                  </div>
+
+                  {isCreatingCompany ? (
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          autoFocus
+                          value={newCompanyName}
+                          onChange={(e) => setNewCompanyName(e.target.value)}
+                          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleCreateCompany(); } }}
+                          placeholder="Nombre del convenio / cliente corporativo..."
+                          className={INPUT_CLASS}
+                        />
+                        <button
+                          type="button"
+                          onClick={handleCreateCompany}
+                          disabled={savingCompany || !newCompanyName.trim()}
+                          className="shrink-0 rounded-lg bg-charcoal-900 px-3 py-2.5 text-xs font-bold text-white transition-colors hover:bg-charcoal-800 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                        >
+                          {savingCompany ? '...' : 'Guardar'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { setIsCreatingCompany(false); setNewCompanyName(''); setCompanyCreateError(null); }}
+                          disabled={savingCompany}
+                          className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-400 transition-colors hover:bg-slate-50 hover:text-slate-600 cursor-pointer"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+                      {companyCreateError && (
+                        <p className="mt-1.5 text-xs font-medium text-rose-600">{companyCreateError}</p>
+                      )}
+                      <p className="mt-1.5 text-[11px] text-slate-400">
+                        Solo el nombre — tarifas, tipos de convenio y datos de contacto se completan después desde "Convenios".
+                      </p>
+                    </div>
+                  ) : (
+                    <select
+                      value={companyId}
+                      onChange={(e) => requestCompanyChange(e.target.value)}
+                      disabled={loadingCompanies}
+                      className={SELECT_CLASS}
+                    >
+                      <option value="">Selecciona un convenio / cliente corporativo</option>
+                      {companies.map((c) => (
+                        <option key={c.id} value={c.id}>{c.name}</option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <FieldLabel>Tipo de convenio</FieldLabel>
+                    {companyId && !isCreatingAgreementType && (
+                      <button
+                        type="button"
+                        onClick={() => { setIsCreatingAgreementType(true); setAgreementTypeCreateError(null); }}
+                        className="mb-1.5 inline-flex items-center gap-1 text-[11px] font-bold text-toast-500 transition-colors hover:text-toast-600 cursor-pointer"
+                      >
+                        <Plus className="h-3 w-3" /> Crear nuevo tipo
+                      </button>
+                    )}
+                  </div>
+
+                  {isCreatingAgreementType ? (
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          autoFocus
+                          value={newAgreementTypeName}
+                          onChange={(e) => setNewAgreementTypeName(e.target.value)}
+                          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleCreateAgreementType(); } }}
+                          placeholder="Nombre del tipo de convenio..."
+                          className={INPUT_CLASS}
+                        />
+                        <button
+                          type="button"
+                          onClick={handleCreateAgreementType}
+                          disabled={savingAgreementType || !newAgreementTypeName.trim()}
+                          className="shrink-0 rounded-lg bg-charcoal-900 px-3 py-2.5 text-xs font-bold text-white transition-colors hover:bg-charcoal-800 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                        >
+                          {savingAgreementType ? '...' : 'Guardar'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { setIsCreatingAgreementType(false); setNewAgreementTypeName(''); setAgreementTypeCreateError(null); }}
+                          disabled={savingAgreementType}
+                          className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-400 transition-colors hover:bg-slate-50 hover:text-slate-600 cursor-pointer"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+                      {agreementTypeCreateError && (
+                        <p className="mt-1.5 text-xs font-medium text-rose-600">{agreementTypeCreateError}</p>
+                      )}
+                      <p className="mt-1.5 text-[11px] text-slate-400">
+                        Queda asociado a "{companies.find((c) => c.id === companyId)?.name}" — otros convenios no lo verán.
+                      </p>
+                    </div>
+                  ) : (
+                    <select
+                      value={agreementType}
+                      onChange={(e) => setAgreementType(e.target.value)}
+                      disabled={!companyId}
+                      title={!companyId ? 'Elige primero un convenio / cliente corporativo.' : undefined}
+                      className={`${SELECT_CLASS} disabled:cursor-not-allowed disabled:opacity-60`}
+                    >
+                      <option value="">Sin especificar</option>
+                      {agreementTypes.map((t) => (
+                        <option key={t.id} value={t.name}>{t.name}</option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+                <div>
+                  <FieldLabel>Especialidad</FieldLabel>
+                  <select value={specialtyId} onChange={(e) => setSpecialtyId(e.target.value)} className={SELECT_CLASS}>
+                    <option value="">Sin especificar</option>
+                    {specialties.map((s) => (
+                      <option key={s.id} value={s.id}>{s.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <FieldLabel>Relación</FieldLabel>
+                    {!isCreatingRelationType && (
+                      <button
+                        type="button"
+                        onClick={() => { setIsCreatingRelationType(true); setRelationTypeCreateError(null); }}
+                        className="mb-1.5 inline-flex items-center gap-1 text-[11px] font-bold text-toast-500 transition-colors hover:text-toast-600 cursor-pointer"
+                      >
+                        <Plus className="h-3 w-3" /> Crear nuevo tipo
+                      </button>
+                    )}
+                  </div>
+
+                  {isCreatingRelationType ? (
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          autoFocus
+                          value={newRelationTypeName}
+                          onChange={(e) => setNewRelationTypeName(e.target.value)}
+                          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleCreateRelationType(); } }}
+                          placeholder="Nombre de la relación..."
+                          className={INPUT_CLASS}
+                        />
+                        <button
+                          type="button"
+                          onClick={handleCreateRelationType}
+                          disabled={savingRelationType || !newRelationTypeName.trim()}
+                          className="shrink-0 rounded-lg bg-charcoal-900 px-3 py-2.5 text-xs font-bold text-white transition-colors hover:bg-charcoal-800 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                        >
+                          {savingRelationType ? '...' : 'Guardar'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { setIsCreatingRelationType(false); setNewRelationTypeName(''); setRelationTypeCreateError(null); }}
+                          disabled={savingRelationType}
+                          className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-400 transition-colors hover:bg-slate-50 hover:text-slate-600 cursor-pointer"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+                      {relationTypeCreateError && (
+                        <p className="mt-1.5 text-xs font-medium text-rose-600">{relationTypeCreateError}</p>
+                      )}
+                      <p className="mt-1.5 text-[11px] text-slate-400">
+                        Queda disponible para cualquier paciente de este tenant, no solo este convenio.
+                      </p>
+                    </div>
+                  ) : (
+                    <select value={relacion} onChange={(e) => setRelacion(e.target.value)} className={SELECT_CLASS}>
+                      <option value="">Sin especificar</option>
+                      {relationTypes.map((r) => <option key={r.id} value={r.name}>{r.name}</option>)}
+                    </select>
+                  )}
+                </div>
+                <div>
+                  <FieldLabel>Tipo de atención</FieldLabel>
+                  <select value={tipoAtencion} onChange={(e) => setTipoAtencion(e.target.value)} className={SELECT_CLASS}>
+                    <option value="">Sin especificar</option>
+                    {TIPO_ATENCION_OPTIONS.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+                  </select>
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
+                    <input
+                      type="checkbox"
+                      checked={isConsultaExterna}
+                      onChange={(e) => setIsConsultaExterna(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 text-toast-500 focus:ring-toast-400"
+                    />
+                    <span>
+                      <span className="block text-xs font-bold text-charcoal-900">¿Consulta externa?</span>
+                      <span className="mt-0.5 block text-[11px] text-slate-500">
+                        El convenio y la relación de arriba se mantienen sin cambios — solo marca que este
+                        episodio llegó por Consulta Externa en vez del canal corporativo, para mantener el
+                        costo que se le venía manejando y agregar el indicativo &quot;(CE)&quot; a la historia clínica.
+                      </span>
+                    </span>
+                  </label>
+                </div>
+                {!isEditMode && (
+                  <div className="sm:col-span-2">
+                    <FieldLabel>Número de historia clínica</FieldLabel>
+                    <div className={`flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 ${!companyId ? 'opacity-60' : ''}`}>
+                      <span className="shrink-0 font-mono text-sm font-semibold text-slate-500">
+                        {recordNumberPreview?.initials || '--'}-
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        disabled={!companyId}
+                        value={recordSequence}
+                        onChange={(e) => setRecordSequence(onlyDigits(e.target.value, 6))}
+                        placeholder={loadingRecordNumberPreview ? '…' : recordNumberPreview ? String(recordNumberPreview.seq).padStart(2, '0') : '--'}
+                        className="w-16 shrink-0 border-0 bg-transparent p-0 text-center font-mono text-sm font-semibold text-charcoal-900 outline-none placeholder:text-slate-300 disabled:cursor-not-allowed"
+                      />
+                      <span className="shrink-0 font-mono text-sm font-semibold text-slate-500">
+                        -{recordNumberPreview?.shortCode || '--'}{recordNumberPreview?.suffix || ''}
+                      </span>
+                    </div>
+                    <p className="mt-1.5 text-[11px] text-slate-400">
+                      {companyId
+                        ? `Déjalo vacío para asignar el siguiente automático (${loadingRecordNumberPreview ? '…' : recordNumberPreview ? String(recordNumberPreview.seq).padStart(2, '0') : '--'}), o escribe el consecutivo de la historia física mientras se pone al día el archivo.`
+                        : 'Elige primero un convenio para ver el número sugerido.'}
+                    </p>
+                  </div>
+                )}
+                {isEditMode && canCorrectRecordNumber && (
+                  <div className="sm:col-span-2">
+                    <FieldLabel>Número de historia clínica</FieldLabel>
+                    {!correctingRecordNumber ? (
+                      <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
+                        <span className="font-mono text-sm font-semibold text-charcoal-900">{patient?.recordNumber || '—'}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const m = /-(\d+)-/.exec(patient?.recordNumber || '');
+                            setRecordSequence(m ? String(Number(m[1])) : '');
+                            setCorrectingRecordNumber(true);
+                          }}
+                          className="shrink-0 text-xs font-semibold text-toast-500 hover:underline cursor-pointer"
+                        >
+                          Corregir
+                        </button>
+                      </div>
+                    ) : (
+                      <div>
+                        <div className="flex items-center gap-1.5 rounded-lg border border-toast-200 bg-toast-50 px-3 py-2.5">
+                          <span className="shrink-0 font-mono text-sm font-semibold text-slate-500">
+                            {recordNumberPreview?.initials || '--'}-
+                          </span>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            autoFocus
+                            value={recordSequence}
+                            onChange={(e) => setRecordSequence(onlyDigits(e.target.value, 6))}
+                            placeholder={loadingRecordNumberPreview ? '…' : '--'}
+                            className="w-16 shrink-0 border-0 bg-transparent p-0 text-center font-mono text-sm font-semibold text-charcoal-900 outline-none placeholder:text-slate-300"
+                          />
+                          <span className="shrink-0 font-mono text-sm font-semibold text-slate-500">
+                            -{recordNumberPreview?.shortCode || '--'}{recordNumberPreview?.suffix || ''}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => { setCorrectingRecordNumber(false); setRecordSequence(''); }}
+                            className="ml-auto shrink-0 text-xs font-semibold text-slate-400 transition-colors hover:text-slate-600 cursor-pointer"
+                          >
+                            Deshacer
+                          </button>
+                        </div>
+                        <p className="mt-1.5 text-[11px] text-slate-400">
+                          Esto corrige directamente la historia clínica ya registrada — úsalo solo para arreglar un error de digitación, no para renumerar por rutina.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
+                <div className="sm:col-span-2">
+                  <FieldLabel>Psicólogo asignado</FieldLabel>
+                  <select
+                    value={psychologistId}
+                    onChange={(e) => setPsychologistId(e.target.value)}
+                    disabled={loadingSpecialists}
+                    className={SELECT_CLASS}
+                  >
+                    <option value="">Sin asignar (se define después)</option>
+                    {specialists.map((s) => (
+                      <option key={s.id} value={s.id}>{s.name}</option>
+                    ))}
+                  </select>
+                  <p className="mt-1 text-[10.5px] text-slate-400">Opcional — si no lo eliges ahora, se asignará automáticamente al agendar la primera cita.</p>
+                </div>
+                {!isEditMode && canAttemptInitialSessions && (
+                  <div className="sm:col-span-2">
+                    <FieldLabel>Sesiones iniciales (opcional)</FieldLabel>
+                    <div className="flex items-center gap-2">
+                      {initialSessionsLibres ? (
+                        <div className="flex-1 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2.5 text-sm font-semibold text-emerald-700">Libres (sin tope)</div>
+                      ) : (
+                        <input
+                          type="number" min={1}
+                          value={initialSessionsCount}
+                          onChange={(e) => setInitialSessionsCount(e.target.value)}
+                          placeholder="Ej. 3"
+                          disabled={!companyId}
+                          className={`${INPUT_CLASS} disabled:cursor-not-allowed disabled:opacity-60`}
+                        />
+                      )}
+                      <label className="flex shrink-0 items-center gap-1.5 text-[11px] font-medium text-slate-500">
+                        <input
+                          type="checkbox" checked={initialSessionsLibres}
+                          onChange={(e) => { setInitialSessionsLibres(e.target.checked); if (e.target.checked) setInitialSessionsCount(''); }}
+                          disabled={!companyId}
+                        />
+                        Libres
+                      </label>
+                    </div>
+                    <p className="mt-1 text-[10.5px] text-slate-400">
+                      {companyId
+                        ? 'Al guardar, se te pedirá confirmar la autorización — mismo control de dos personas que al agendar (o aplicación directa si tienes el permiso de autoautorizar). Déjalo vacío para autorizarlo después desde "Agendar cita".'
+                        : 'Elige primero un convenio para poder autorizar sesiones.'}
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* ── Pestaña: Fechas y seguimiento ────────────────────────────── */}
+            {activeTab === 'fechas' && (
+              <div className="space-y-5">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                  <div>
+                    <FieldLabel>Fecha de solicitud</FieldLabel>
+                    <input type="date" value={fechaSolicitud} onChange={(e) => setFechaSolicitud(e.target.value)} className={INPUT_CLASS} />
+                  </div>
+                  <div>
+                    <FieldLabel>Fecha de agendamiento</FieldLabel>
+                    <input type="date" value={fechaAgendamiento} onChange={(e) => setFechaAgendamiento(e.target.value)} className={INPUT_CLASS} />
+                    <p className="mt-1 text-[10.5px] text-slate-400">Se completa sola con la primera cita agendada.</p>
+                  </div>
+                  <div>
+                    <FieldLabel>Fecha de finalización</FieldLabel>
+                    <input type="date" value={fechaFinalizacion} onChange={(e) => setFechaFinalizacion(e.target.value)} className={INPUT_CLASS} />
+                    <p className="mt-1 text-[10.5px] text-slate-400">Se completa sola al cerrar el proceso.</p>
+                  </div>
+                </div>
+
+                {isEditMode && (sessionStats || loadingSessionStats) && (
+                  <div className="border-t border-slate-100 pt-4">
+                    <div className="mb-3 flex items-center gap-2">
+                      <span className="flex h-6 w-6 items-center justify-center rounded-md bg-toast-50 text-toast-500">
+                        <BarChart3 className="h-3.5 w-3.5" />
+                      </span>
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Seguimiento de sesiones</p>
+                      {loadingSessionStats && <Loader2 className="h-3 w-3 animate-spin text-slate-400" />}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+                      <SessionStatCard label="Aprobadas" value={sessionStats?.aprobadas ?? null} tone="neutral" />
+                      <SessionStatCard label="Cumplidas" value={sessionStats?.cumplidas ?? 0} tone="success" />
+                      <SessionStatCard label="Reprogramadas" value={sessionStats?.reprogramadas ?? 0} tone="warning" />
+                      <SessionStatCard label="Canceladas" value={sessionStats?.canceladas ?? 0} tone="danger" />
+                      <SessionStatCard label="Pendientes" value={sessionStats?.pendientes ?? 0} tone="neutral" />
+                    </div>
+                  </div>
+                )}
+              </div>
             )}
 
             {duplicatePatient && (
@@ -2091,6 +2333,8 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
             {error && (
               <p className="mt-5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700">{error}</p>
             )}
+              </div>
+            </div>
           </div>
 
           <div className="flex shrink-0 items-center justify-between gap-3 border-t border-slate-100 px-6 py-4">
@@ -2106,6 +2350,15 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
               >
                 Cancelar
               </button>
+              {!isLastTab && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab(TABS[activeTabIndex + 1].key)}
+                  className="rounded-lg border border-slate-200 px-4 py-2.5 text-sm font-semibold text-charcoal-900 transition-colors hover:border-toast-300 hover:bg-toast-50 cursor-pointer"
+                >
+                  Siguiente sección →
+                </button>
+              )}
               <button
                 type="submit"
                 disabled={submitting}
@@ -2118,6 +2371,49 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
           </div>
         </form>
       </div>
+      {confirmCompanyChangeValue !== null && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/40 p-4" onClick={() => setConfirmCompanyChangeValue(null)}>
+          <div role="dialog" aria-modal="true" aria-labelledby="confirm-company-title" onClick={(e) => e.stopPropagation()} className="w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-xl">
+            <div className="flex items-start gap-3 border-b border-slate-100 px-6 py-5">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-amber-50 text-amber-600"><Info className="h-4.5 w-4.5" /></span>
+              <div>
+                <h3 id="confirm-company-title" className="text-base font-bold text-charcoal-900">¿Cambiar el convenio de este paciente?</h3>
+                <p className="mt-0.5 text-sm text-slate-500">
+                  {companies.find((c) => c.id === companyId)?.name || 'Sin convenio'} → {companies.find((c) => c.id === confirmCompanyChangeValue)?.name || '—'}
+                </p>
+              </div>
+            </div>
+            <div className="space-y-3 px-6 py-5 text-sm leading-relaxed text-slate-600">
+              <p>
+                Cambiar el convenio aquí <strong className="text-charcoal-900">no</strong> cierra ni traslada el lote
+                de sesiones vigente — solo actualiza el convenio visible de la ficha.
+              </p>
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3">
+                <p className="text-xs font-semibold text-slate-600">Lote vigente con {activeAuthorization?.companyName || 'el convenio actual'}</p>
+                <p className="mt-0.5 font-bold text-amber-700">
+                  {activeAuthorization?.sessionsAuthorized === null ? 'Sesiones libres' : `${activeAuthorization?.sessionsRemaining ?? 0} sesiones disponibles`}
+                </p>
+              </div>
+              <p>
+                Ese lote seguirá abierto con {activeAuthorization?.companyName || 'el convenio actual'} hasta que alguien
+                autorice sesiones nuevas — en ese momento se <strong className="text-charcoal-900">cerrará</strong> y se
+                abrirá uno nuevo con el convenio que quede guardado. Las sesiones sin usar del lote cerrado{' '}
+                <strong className="text-charcoal-900">no pasan</strong> al nuevo.
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2 border-t border-slate-100 px-6 py-4">
+              <button type="button" onClick={() => setConfirmCompanyChangeValue(null)} className="rounded-lg px-4 py-2 text-sm font-semibold text-slate-600 transition-colors hover:bg-slate-50 cursor-pointer">Cancelar</button>
+              <button
+                type="button"
+                onClick={() => { setCompanyId(confirmCompanyChangeValue); setAgreementType(''); setConfirmCompanyChangeValue(null); }}
+                className="rounded-lg bg-charcoal-900 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-charcoal-800 cursor-pointer"
+              >
+                Entendido, continuar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

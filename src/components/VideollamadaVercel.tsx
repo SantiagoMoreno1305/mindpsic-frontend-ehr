@@ -20,9 +20,12 @@ interface VideollamadaProps {
   // hora agendada, analítica de ingreso) — ver
   // linea247-video-session.controller.js. Tiene prioridad sobre `salaId`.
   appointmentId?: string;
+  // La ventana flotante (SesionFlotante) ya fija el tamaño: ocupar todo su contenedor en vez de 600 px.
+  llenar?: boolean;
 }
 
-const VideollamadaVercel: React.FC<VideollamadaProps> = ({ pacienteId, salaId, tokenSesion, emailUsuario, appointmentId }) => {
+const VideollamadaVercel: React.FC<VideollamadaProps> = ({ pacienteId, salaId, tokenSesion, emailUsuario, appointmentId, llenar }) => {
+  const alto = llenar ? 'h-full' : 'h-[600px]';
   // Construimos la URL dinámica hacia tu Vercel (o usamos import.meta.env.VITE_TELEMEDICINE_URL si existe)
   const baseUrl = (import.meta.env.VITE_TELEMEDICINE_URL || 'https://mindhealthips.com/').replace(/\/$/, '');
   const [handoffUrl, setHandoffUrl] = useState<string | null>(null);
@@ -56,14 +59,14 @@ const VideollamadaVercel: React.FC<VideollamadaProps> = ({ pacienteId, salaId, t
   if (appointmentId) {
     if (handoffError) {
       return (
-        <div className="w-full h-[600px] rounded-xl overflow-hidden border border-gray-800 bg-[#FAF6F3] flex items-center justify-center p-6 text-center text-sm text-stone-600">
+        <div className={`w-full ${alto} rounded-xl overflow-hidden border border-gray-800 bg-[#FAF6F3] flex items-center justify-center p-6 text-center text-sm text-stone-600`}>
           {handoffError}
         </div>
       );
     }
     if (!handoffUrl) {
       return (
-        <div className="w-full h-[600px] rounded-xl overflow-hidden border border-gray-800 bg-[#FAF6F3] flex items-center justify-center text-sm text-stone-500">
+        <div className={`w-full ${alto} rounded-xl overflow-hidden border border-gray-800 bg-[#FAF6F3] flex items-center justify-center text-sm text-stone-500`}>
           Preparando la sala…
         </div>
       );
@@ -74,7 +77,7 @@ const VideollamadaVercel: React.FC<VideollamadaProps> = ({ pacienteId, salaId, t
   const urlVercel = appointmentId && handoffUrl ? handoffUrl : urlLegado;
 
   return (
-    <div className="w-full h-[600px] rounded-xl overflow-hidden border border-gray-800 bg-[#FAF6F3]">
+    <div className={`w-full ${alto} rounded-xl overflow-hidden border border-gray-800 bg-[#FAF6F3]`}>
       <iframe
         src={urlVercel}
         width="100%"

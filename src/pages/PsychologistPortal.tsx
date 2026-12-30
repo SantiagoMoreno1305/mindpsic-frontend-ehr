@@ -9,6 +9,7 @@
  */
 
 import VideollamadaVercel from '../components/VideollamadaVercel';
+import SesionFlotante from '../components/SesionFlotante';
 import InviteToVideoSessionButton from '../components/InviteToVideoSessionButton';
 import ClinicalPatientChart from '../components/EHR/ClinicalPatientChart';
 import MiPerfilPage from '../components/MiPerfilPage';
@@ -85,6 +86,7 @@ import {
   Building2,
   Copy,
   Link2,
+  Maximize2,
 } from 'lucide-react';
 import CalendarPanel, {
   normalizeStatus,
@@ -535,6 +537,21 @@ export default function PsychologistPortal({
   const [fileSearchQuery, setFileSearchQuery] = useState('');
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(patients[0].id);
   const [activeVideoCall, setActiveVideoCall] = useState<VideoSession | null>(null);
+  // Hueco de la pestaña de video donde se acopla la ventana de la sesión (ver SesionFlotante).
+  const anclaVideoRef = useRef<HTMLDivElement>(null);
+  const [sesionCompleta, setSesionCompleta] = useState(false);
+  // "Salir de la sesión" ocurre dentro del iframe de MindHealth: avisa con postMessage y aquí se
+  // cierra la ventana (ya no hay botón "Cerrar sala" aparte). Solo se acepta el origen de MindHealth.
+  useEffect(() => {
+    const origen = new URL((import.meta.env.VITE_TELEMEDICINE_URL || 'https://mindhealthips.com/'), window.location.href).origin;
+    const alMensaje = (e: MessageEvent) => {
+      if (e.origin !== origen || e.data?.type !== 'mindhealth-session-left') return;
+      setActiveVideoCall(null);
+      setSesionCompleta(false);
+    };
+    window.addEventListener('message', alMensaje);
+    return () => window.removeEventListener('message', alMensaje);
+  }, []);
 
   // ── "Conectar con MindHealth" se divide en dos sub-pestañas: la
   // videollamada (ya existía) y los códigos de registro a línea24/7 por
@@ -1148,19 +1165,22 @@ export default function PsychologistPortal({
 
           {videoSubTab === 'llamada' ? (
             <div className="relative">
+              {/* Fila propia encima de la videollamada: así los botones no tapan su contenido. */}
               {activeVideoCall && (
-                <button
-                  onClick={() => setActiveVideoCall(null)}
-                  className="absolute top-2 right-2 z-10 bg-stone-900 text-white text-xs px-3 py-1 rounded-lg hover:bg-stone-700 transition cursor-pointer"
-                >
-                  Cerrar sala
-                </button>
+                <div className="mb-2 flex flex-wrap items-center justify-end gap-2">
+                  <InviteToVideoSessionButton appointmentId={activeVideoCall.id} />
+                  <button
+                    type="button"
+                    onClick={() => setSesionCompleta(true)}
+                    className="bg-stone-900 text-white text-xs px-3 py-1.5 rounded-lg hover:bg-stone-700 transition cursor-pointer inline-flex items-center gap-1.5"
+                  >
+                    <Maximize2 className="h-3.5 w-3.5" /> Maximizar
+                  </button>
+                </div>
               )}
-              <InviteToVideoSessionButton appointmentId={activeVideoCall?.id} />
-              <VideollamadaVercel
-                appointmentId={activeVideoCall?.id}
-                emailUsuario={currentUser?.email}
-              />
+              {/* Solo reserva el espacio: la videollamada vive en SesionFlotante (portal) para no
+                  recargarse nunca, y se acopla aquí cuando esta pestaña está a la vista. */}
+              <div ref={anclaVideoRef} className="w-full h-[600px]" />
             </div>
           ) : (
             <div className="rounded-xl border border-slate-200 bg-white p-5">
@@ -1204,6 +1224,17 @@ export default function PsychologistPortal({
             </div>
           )}
         </div>
+
+        <SesionFlotante
+          haySesion={!!activeVideoCall}
+          acoplada={activeTab === 'video' && videoSubTab === 'llamada'}
+          ancla={anclaVideoRef}
+          completa={sesionCompleta}
+          onCompleta={setSesionCompleta}
+          onVolver={() => { setVideoSubTab('llamada'); goToTab('video'); }}
+        >
+          <VideollamadaVercel llenar appointmentId={activeVideoCall?.id} emailUsuario={currentUser?.email} />
+        </SesionFlotante>
 
         {/* VIEW: EVALUATIONS */}
         {activeTab === 'evaluations' && <AssessmentsPanel />}
