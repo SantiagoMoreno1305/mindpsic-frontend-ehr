@@ -133,11 +133,31 @@ interface DrMindChatProps {
   selectedPatient?: Patient | null;
 }
 
-/** El saludo. Se arma cada vez porque lleva la hora. */
+/**
+ * El saludo. Se arma cada vez porque lleva la hora.
+ *
+ * Los temas que nombra NO son una lista de buenos deseos: salieron de sondear
+ * el buscador real (`_sondear-biblioteca.js` en el backend) el 2026-12-29. Lo
+ * que se mide es lo mismo que mide el asistente antes de responder — de los 8
+ * artículos que recupera, cuántos traen resumen, porque una ficha sin resumen
+ * no sostiene ninguna respuesta.
+ *
+ * Hasta hoy el saludo prometía "criterios CIE-10/DSM-5" y esa es justo la
+ * pregunta que la biblioteca no puede responder: "criterios CIE-10/DSM-5"
+ * devolvió 0 de 5 con resumen y "criterios diagnósticos del trastorno de
+ * ansiedad generalizada" 0 de 8, aunque la afinidad fuera alta (0,89). El
+ * corpus tiene el tema en entradas de enciclopedia de SAGE Knowledge, que no
+ * traen abstract. Prometer eso producía justo lo que se veía en pantalla: "La
+ * biblioteca no aportó contenido en esta consulta".
+ *
+ * El otro hallazgo del sondeo, y por eso el saludo pide concreción: lo genérico
+ * cae en fichas y lo concreto trae estudios. "tratamiento psicológico del
+ * trastorno de estrés postraumático" dio 0 de 8; "EMDR en trauma", 7 de 8.
+ */
 const mensajeDeBienvenida = (): MensajeDrMind => ({
   id: 'welcome',
   role: 'assistant',
-  content: 'Soy **Dr.Mind**, el asistente clínico de MindPsic. Respondo apoyándome en la biblioteca científica de la plataforma (unos 3.800 artículos con DOI) y te muestro cuáles usé.\n\nPregúntame por escalas, criterios CIE-10/DSM-5 o evidencia de una intervención. No recibo datos de tus pacientes: si el caso importa, descríbelo tú sin identificar a nadie.',
+  content: 'Soy **Dr.Mind**, el asistente clínico de MindPsic. Respondo apoyándome en la biblioteca científica de la plataforma (unos 3.800 artículos con DOI) y te muestro cuáles usé.\n\nDonde mejor respondo es en **eficacia de intervenciones** (TCC, activación conductual, exposición, EMDR, mindfulness), **psicometría de escalas**, **telepsicología**, **riesgo suicida** y **niños y adolescentes**. Entre más concreta la pregunta —una intervención, una población, un instrumento—, más estudios encuentro. Para los criterios de la CIE o el DSM ve al manual: de eso la biblioteca casi no tiene.\n\nNo recibo datos de tus pacientes: si el caso importa, descríbelo tú sin identificar a nadie.',
   timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
 });
 
@@ -147,6 +167,132 @@ const horaDe = (iso: string): string => {
   return Number.isNaN(f.getTime())
     ? ''
     : f.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+};
+
+/**
+ * Las negritas de una línea, como nodos de React.
+ *
+ * Existe aparte porque antes el parser solo sabía resolverlas en la rama del
+ * párrafo suelto. Toda línea con estructura —una viñeta, un paso numerado—
+ * se imprimía cruda, y el profesional veía los asteriscos en pantalla.
+ */
+export const conNegritas = (texto: string): React.ReactNode[] => {
+  const nodos: React.ReactNode[] = [];
+  // (.+?) y no (.*?): un `****` suelto no debe producir una negrita vacía.
+  const regex = /\*\*(.+?)\*\*/g;
+  let ultimo = 0;
+  let m: RegExpExecArray | null;
+  let i = 0;
+  while ((m = regex.exec(texto)) !== null) {
+    if (m.index > ultimo) {
+      nodos.push(<span key={`t-${i++}`}>{texto.substring(ultimo, m.index)}</span>);
+    }
+    nodos.push(
+      <strong key={`b-${i++}`} className="font-semibold text-slate-900">{m[1]}</strong>
+    );
+    ultimo = regex.lastIndex;
+  }
+  if (ultimo < texto.length) {
+    // Una negrita que se abrió y no se cerró: pasa cuando la respuesta viene
+    // cortada. Se toma lo que queda como negrita en vez de dejar el "**" a la
+    // vista, que era la última forma en que un asterisco llegaba a pantalla.
+    const resto = texto.substring(ultimo);
+    const abierta = resto.indexOf('**');
+    if (abierta === -1) {
+      nodos.push(<span key={`t-${i++}`}>{resto}</span>);
+    } else {
+      if (abierta > 0) nodos.push(<span key={`t-${i++}`}>{resto.slice(0, abierta)}</span>);
+      const cola = resto.slice(abierta + 2);
+      if (cola) {
+        nodos.push(
+          <strong key={`b-${i++}`} className="font-semibold text-slate-900">{cola}</strong>
+        );
+      }
+    }
+  }
+  return nodos.length ? nodos : [texto];
+};
+
+/**
+ * Parser de markdown a la medida: negritas, títulos, viñetas y pasos
+ * numerados. Es lo que el modelo usa y nada más.
+ *
+ * ── Qué estaba roto (2026-12-29) ──────────────────────────────────────────
+ *
+ * Las respuestas salían con asteriscos crudos en pantalla. Eran tres fallas
+ * distintas, y por eso unas negritas se veían bien y otras no:
+ *
+ *   1. Los pasos numerados ("1. **Evaluación inicial**: …") se imprimían tal
+ *      cual: esa rama nunca llamó al resolvedor de negritas.
+ *   2. Una viñeta con MÁS DE UNA negrita solo resolvía la primera. El código
+ *      partía por "**" y daba por hecho que el trozo [1] era el título y el
+ *      resto texto llano, así que "**TCC** y **activación conductual**"
+ *      dejaba la segunda con sus asteriscos.
+ *   3. Una línea que EMPIEZA en negrita ("**Conclusión**: …") se confundía
+ *      con una viñeta, porque la detección miraba solo el primer "*". Se
+ *      comía un asterisco y pintaba un bullet que el modelo no pidió.
+ *
+ * Ahora hay un solo camino para las negritas (conNegritas) y todas las ramas
+ * pasan por él. La detección de viñeta exige un espacio después del marcador,
+ * que es lo que distingue "* item" de "**negrita**".
+ */
+export const renderMarkdown = (text: string) => {
+  const lines = text.split('\n');
+  return lines.map((line, idx) => {
+    const trimmed = line.trim();
+
+    // Títulos. Acepta de # a ###### porque el modelo no es constante con el
+    // nivel, y antes solo se reconocía ###.
+    if (/^#{1,6}\s*\S/.test(trimmed)) {
+      return (
+        <h4 key={idx} className="text-sm font-bold text-charcoal-900 mt-3 mb-1 font-sans flex items-center">
+          <Sparkles className="w-4 h-4 mr-1 text-toast-500 shrink-0" />
+          <span>{conNegritas(trimmed.replace(/^#{1,6}\s*/, ''))}</span>
+        </h4>
+      );
+    }
+
+    // Viñetas. El espacio obligatorio tras "*" o "-" es lo que impide tomar
+    // por viñeta una línea que solo empieza en negrita.
+    const vineta = trimmed.match(/^[*-]\s+(.*)$/);
+    if (vineta) {
+      const content = vineta[1].trim();
+      // Las que abren con un título en negrita llevan la barra lateral.
+      const conTitulo = content.startsWith('**');
+      return (
+        <div
+          key={idx}
+          className={
+            conTitulo
+              ? 'ml-4 pl-2 border-l border-toast-200 py-1 flex items-start text-xs text-slate-700 leading-relaxed font-sans'
+              : 'ml-4 pl-2 py-0.5 flex items-start text-xs text-slate-700 leading-relaxed font-sans'
+          }
+        >
+          <span className="text-toast-400 mr-2">•</span>
+          <div>{conNegritas(content)}</div>
+        </div>
+      );
+    }
+
+    // Pasos numerados: "1." o "1)".
+    const paso = trimmed.match(/^(\d+[.)])\s*(.*)$/);
+    if (paso) {
+      return (
+        <div key={idx} className="ml-4 pl-2 py-0.5 flex items-start text-xs text-slate-700 leading-relaxed font-sans">
+          <span className="text-toast-500 font-bold mr-2 text-[11px] shrink-0">{paso[1]}</span>
+          <div>{conNegritas(paso[2].trim())}</div>
+        </div>
+      );
+    }
+
+    if (trimmed === '') return <div key={idx} className="h-2" />;
+
+    return (
+      <p key={idx} className="text-slate-700 text-xs leading-relaxed mb-1.5 font-sans break-words">
+        {conNegritas(trimmed)}
+      </p>
+    );
+  });
 };
 
 export default function DrMindChat({ isOpen, onClose, selectedPatient }: DrMindChatProps) {
@@ -184,10 +330,21 @@ export default function DrMindChat({ isOpen, onClose, selectedPatient }: DrMindC
   // Atajos. Están redactados SIN "este paciente" a propósito: el asistente ya
   // no recibe nada de la ficha abierta, y un atajo que lo dé por hecho produce
   // respuestas genéricas y la sensación de que el sistema ignoró el contexto.
+  //
+  // Cada uno se probó contra el buscador con ESTA redacción exacta el
+  // 2026-12-29, y entre paréntesis va cuántos de los 8 artículos recuperados
+  // traen resumen. Un atajo es una promesa de la plataforma, así que no se
+  // agrega ninguno sin medirlo: reformular la frase cambia el resultado.
+  //
+  // El atajo de "Códigos CIE-10" se retiró ese mismo día. Era el peor caso
+  // posible — el buscador devolvía CERO artículos para esa pregunta, así que
+  // el botón que la plataforma ofrecía garantizaba la respuesta "la biblioteca
+  // no aportó contenido". Ver el comentario de mensajeDeBienvenida.
   const promptSuggestions = [
-    { label: "Escalas para un cuadro", text: "¿Qué escalas psicométricas validadas me recomiendas para evaluar burnout laboral en personal de salud?" },
-    { label: "Evidencia de una intervención", text: "¿Qué dice la evidencia sobre la eficacia de la terapia cognitivo-conductual en trastorno de ansiedad generalizada?" },
-    { label: "Códigos CIE-10", text: "¿Cuáles son los códigos CIE-10 más usados para cuadros de ansiedad asociados a estrés laboral?" }
+    { label: "Escalas validadas para un cuadro", text: "¿Qué escalas psicométricas validadas me recomiendas para evaluar burnout laboral en personal de salud?" }, // 8/8
+    { label: "Eficacia de una intervención", text: "¿Qué dice la evidencia sobre la eficacia de la terapia cognitivo-conductual en trastorno de ansiedad generalizada?" }, // 6/8
+    { label: "Riesgo suicida en adolescentes", text: "¿Qué factores de riesgo de ideación suicida en adolescentes reporta la evidencia?" }, // 8/8
+    { label: "Terapia por videollamada", text: "¿Qué efectividad tiene la psicoterapia por videollamada frente a la presencial?" } // 8/8
   ];
 
   /** Empezar de cero. No borra nada en el servidor: solo suelta el hilo actual. */
@@ -351,89 +508,6 @@ export default function DrMindChat({ isOpen, onClose, selectedPatient }: DrMindC
     } finally {
       setIsLoading(false);
     }
-  };
-
-  // Simple and ultra-resilient custom Markdown Parser for bold text, listings, bullet points and checklists
-  const renderMarkdown = (text: string) => {
-    const lines = text.split('\n');
-    return lines.map((line, idx) => {
-      let trimmed = line.trim();
-      // Headers ###
-      if (trimmed.startsWith('###')) {
-        return (
-          <h4 key={idx} className="text-sm font-bold text-charcoal-900 mt-3 mb-1 font-sans flex items-center">
-            <Sparkles className="w-4 h-4 mr-1 text-toast-500" />
-            {trimmed.replace('###', '').trim()}
-          </h4>
-        );
-      }
-      
-      // Bold bullet points * **Title:** Text or list item with check
-      if (trimmed.startsWith('*') || trimmed.startsWith('-')) {
-        let content = trimmed.substring(1).trim();
-        // Check if has bold inside **Title:**
-        if (content.startsWith('**') && content.includes('**')) {
-          const parts = content.split('**');
-          // parts[1] is bold title, parts[2] is remainder text
-          return (
-            <div key={idx} className="ml-4 pl-2 border-l border-toast-200 py-1 flex items-start text-xs text-slate-700 leading-relaxed font-sans">
-              <span className="text-toast-400 mr-2">•</span>
-              <div>
-                <strong className="text-slate-900 font-semibold">{parts[1]}</strong>
-                <span>{parts.slice(2).join('**')}</span>
-              </div>
-            </div>
-          );
-        }
-        return (
-          <div key={idx} className="ml-4 pl-2 py-0.5 flex items-start text-xs text-slate-700 leading-relaxed font-sans">
-            <span className="text-toast-400 mr-2">•</span>
-            <span>{content}</span>
-          </div>
-        );
-      }
-
-      // Check for simple listing 1. 2. 3.
-      if (trimmed.match(/^\d+\./)) {
-        return (
-          <div key={idx} className="ml-4 pl-2 py-0.5 flex items-start text-xs text-slate-700 leading-relaxed font-sans">
-            <span className="text-toast-500 font-bold mr-2 text-[11px]">{trimmed.match(/^\d+\./)?.[0]}</span>
-            <span>{trimmed.replace(/^\d+\./, '').trim()}</span>
-          </div>
-        );
-      }
-
-      // Default paragraph, replacing bold matches safely
-      if (trimmed === '') return <div key={idx} className="h-2" />;
-
-      let content = trimmed;
-      // Match all occurrences of **text**
-      const regex = /\*\*(.*?)\*\*/g;
-      let match;
-      const elements = [];
-      let lastIndex = 0;
-      let i = 0;
-
-      while ((match = regex.exec(content)) !== null) {
-        if (match.index > lastIndex) {
-          elements.push(<span key={`text-${i}`}>{content.substring(lastIndex, match.index)}</span>);
-          i++;
-        }
-        elements.push(<strong key={`bold-${i}`} className="font-semibold text-slate-900">{match[1]}</strong>);
-        i++;
-        lastIndex = regex.lastIndex;
-      }
-
-      if (lastIndex < content.length) {
-        elements.push(<span key={`text-${i}`}>{content.substring(lastIndex)}</span>);
-      }
-
-      return (
-        <p key={idx} className="text-slate-700 text-xs leading-relaxed mb-1.5 font-sans break-words">
-          {elements.length > 0 ? elements : content}
-        </p>
-      );
-    });
   };
 
   if (!isOpen) return null;
