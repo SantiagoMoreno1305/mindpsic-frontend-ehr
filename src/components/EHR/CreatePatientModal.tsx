@@ -42,8 +42,8 @@
  */
 import { useState, useEffect, useCallback } from 'react';
 import {
-  X, UserPlus, Save, Loader2, User, Building2, HeartPulse, CalendarClock, BarChart3,
-  Stethoscope, MapPin, Check, Plus,
+  X, UserPlus, Save, Loader2, User, Building2, CalendarClock, BarChart3,
+  Stethoscope, MapPin, Check, Plus, Info,
 } from 'lucide-react';
 import { apiFetch } from '../../lib/apiClient';
 import { useCompanies } from '../../hooks/useCompanies';
@@ -275,7 +275,10 @@ function EpsPicker({ codigo, nombre, onChange }: { codigo: string; nombre: strin
   );
 }
 
-type TabKey = 'personal' | 'salud' | 'convenio' | 'fechas' | 'emergencia';
+// "fechas" (fechas y seguimiento de sesiones) solo aplica en modo edición —
+// ver armado de TABS más abajo. "emergencia" se fusionó dentro de "personal"
+// (decisión 2026-12-30), ya no es una pestaña propia.
+type TabKey = 'personal' | 'salud' | 'convenio' | 'fechas';
 
 export default function CreatePatientModal({ isOpen, onClose, patient, onCreated, onUpdated, userRole }: CreatePatientModalProps) {
   const isEditMode = !!patient;
@@ -841,12 +844,12 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
       return;
     }
     if (emergencyContactTelefono.trim() && emergencyContactTelefono.trim().length !== 10) {
-      setActiveTab('emergencia');
+      setActiveTab('personal');
       setError('El teléfono de contacto de emergencia debe tener exactamente 10 dígitos.');
       return;
     }
     if (requiereRepresentanteLegal && !legalRepSameAsEmergency && legalRep1Telefono.trim() && legalRep1Telefono.trim().length !== 10) {
-      setActiveTab('emergencia');
+      setActiveTab('personal');
       setError('El teléfono del representante legal debe tener exactamente 10 dígitos.');
       return;
     }
@@ -1292,20 +1295,26 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
 
   const age = calculateAge(birthDate);
 
+  // "Fechas y seguimiento" solo aplica en modo edición — en creación las
+  // fechas se autocompletan solas y no hay sesiones todavía que mostrar
+  // (decisión 2026-12-30). "Contacto de emergencia" ya no es una pestaña
+  // propia, ver dentro de "Datos personales".
   const TABS: { key: TabKey; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { key: 'personal', label: 'Datos personales', icon: User },
     { key: 'salud', label: 'Salud y residencia', icon: Stethoscope },
     { key: 'convenio', label: 'Convenio y atención', icon: Building2 },
-    { key: 'fechas', label: 'Fechas y seguimiento', icon: CalendarClock },
-    { key: 'emergencia', label: 'Contacto de emergencia', icon: HeartPulse },
+    ...(isEditMode ? [{ key: 'fechas' as const, label: 'Fechas y seguimiento', icon: CalendarClock }] : []),
   ];
+  const activeTabIndex = Math.max(0, TABS.findIndex((t) => t.key === activeTab));
+  const activeTabInfo = TABS[activeTabIndex];
+  const isLastTab = activeTabIndex === TABS.length - 1;
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4 backdrop-blur-xs sm:p-6"
       onClick={(e) => { if (e.target === e.currentTarget && !submitting) handleClose(); }}
     >
-      <div className="relative my-auto flex max-h-[92vh] w-full max-w-3xl flex-col rounded-2xl border border-slate-200 bg-white shadow-xl">
+      <div className="relative my-auto flex max-h-[92vh] w-full max-w-4xl flex-col rounded-2xl border border-slate-200 bg-white shadow-xl">
         <div className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-100 px-6 py-4">
           <div>
             <h2 className="text-lg font-bold tracking-tight text-charcoal-900">
@@ -1314,7 +1323,7 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
             <p className="mt-0.5 text-sm text-slate-500">
               {isEditMode
                 ? `Actualiza los datos de ${patient?.firstName} ${patient?.lastName}.`
-                : 'Registre la ficha completa del paciente — estos datos se precargan luego en su Valoración Individual.'}
+                : 'Los datos se precargarán en su valoración individual.'}
             </p>
           </div>
           <button
@@ -1326,30 +1335,78 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
           </button>
         </div>
 
-        {/* Pestañas tipo píldora — nada de un formulario largo con scroll infinito */}
-        <div className="flex shrink-0 flex-wrap gap-2 border-b border-slate-100 px-6 py-3">
-          {TABS.map(({ key, label, icon: Icon }) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setActiveTab(key)}
-              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                activeTab === key
-                  ? 'bg-charcoal-900 text-white'
-                  : 'border border-slate-200 bg-white text-slate-500 hover:border-toast-300 hover:text-charcoal-900'
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              {label}
-            </button>
-          ))}
-        </div>
-
         <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
-          <div className="flex-1 overflow-y-auto px-6 py-5">
+          <div className="flex min-h-0 flex-1">
+            {/* ── Barra lateral de secciones — reemplaza las pestañas tipo
+                píldora (decisión 2026-12-30, mismo diseño para crear y editar).
+                Cambiar de sección conserva los datos de las demás: no es un
+                wizard lineal, "Guardar" siempre está disponible. ──────────── */}
+            <div className="hidden w-60 shrink-0 flex-col overflow-y-auto border-r border-slate-100 bg-slate-50/60 p-3 sm:flex">
+              <p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-wide text-slate-400">Secciones de la ficha</p>
+              <div className="flex flex-col gap-1">
+                {TABS.map(({ key, label }, idx) => {
+                  const isActive = activeTab === key;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setActiveTab(key)}
+                      className={`flex items-start gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition-colors cursor-pointer ${
+                        isActive ? 'border border-toast-200 bg-toast-50' : 'border border-transparent hover:bg-white'
+                      }`}
+                    >
+                      <span
+                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${
+                          isActive ? 'bg-toast-500 text-white' : 'bg-slate-200 text-slate-500'
+                        }`}
+                      >
+                        {idx + 1}
+                      </span>
+                      <span>
+                        <span className={`block text-sm font-semibold ${isActive ? 'text-charcoal-900' : 'text-slate-600'}`}>{label}</span>
+                        {isActive && <span className="block text-[10.5px] font-semibold text-toast-500">En edición</span>}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="mt-3 flex items-start gap-1.5 px-2 text-[10.5px] leading-snug text-slate-400">
+                <Info className="mt-px h-3 w-3 shrink-0" />
+                Al cambiar de sección se conservan los datos.
+              </p>
+            </div>
+
+            {/* Pestañas tipo píldora — fallback para pantallas angostas donde la barra lateral se oculta */}
+            <div className="flex shrink-0 flex-wrap gap-2 border-b border-slate-100 px-6 py-3 sm:hidden">
+              {TABS.map(({ key, label, icon: Icon }) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setActiveTab(key)}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                    activeTab === key
+                      ? 'bg-charcoal-900 text-white'
+                      : 'border border-slate-200 bg-white text-slate-500 hover:border-toast-300 hover:text-charcoal-900'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className="hidden shrink-0 items-center justify-between border-b border-slate-100 px-6 py-3 sm:flex">
+                <h3 className="text-sm font-bold text-charcoal-900">{activeTabInfo?.label}</h3>
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                  Sección {activeTabIndex + 1} de {TABS.length}
+                </span>
+              </div>
+              <div className="flex-1 overflow-y-auto px-6 py-5">
 
             {/* ── Pestaña: Datos personales ───────────────────────────────── */}
             {activeTab === 'personal' && (
+              <div>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
                   <label htmlFor="patient-firstName" className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">
@@ -1539,6 +1596,188 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
                     </select>
                   )}
                 </div>
+              </div>
+
+              {/* ── Contacto de emergencia — fusionado aquí (decisión 2026-12-30),
+                  ya no es una pestaña aparte ──────────────────────────────── */}
+              <div className="mt-6 border-t border-slate-100 pt-5">
+                <div className="mb-3 flex items-center gap-2">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    {isEditMode ? 'Contacto de emergencia' : 'Contacto de emergencia (opcional)'}
+                  </p>
+                  {isEditMode && loadingEmergencyContact && (
+                    <Loader2 className="h-3 w-3 animate-spin text-slate-400" />
+                  )}
+                  {isEditMode && emergencyContactLocked && (
+                    <span className="inline-flex items-center rounded-full bg-slate-100 px-1.5 py-px text-[9px] font-bold uppercase tracking-wide text-slate-500">
+                      Bloqueado
+                    </span>
+                  )}
+                </div>
+                {isEditMode && emergencyContactLocked && (
+                  <p className="mb-3 text-xs text-slate-400">
+                    La Valoración Individual de este paciente ya fue firmada — el contacto de emergencia no se puede editar aquí. Corrígelo desde una nueva valoración.
+                  </p>
+                )}
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="ec-nombres" className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">Nombres</label>
+                    <input
+                      id="ec-nombres"
+                      name="ec-nombres"
+                      autoComplete="off"
+                      value={emergencyContactNombres}
+                      onChange={(e) => setEmergencyContactNombres(onlyLetters(e.target.value))}
+                      placeholder="Ej. María"
+                      disabled={emergencyContactLocked}
+                      className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-charcoal-900 outline-none transition-colors placeholder:text-slate-400 focus:border-toast-400 focus:bg-white focus:ring-2 focus:ring-toast-500/20 disabled:cursor-not-allowed disabled:opacity-60"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="ec-apellidos" className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">Apellidos</label>
+                    <input
+                      id="ec-apellidos"
+                      name="ec-apellidos"
+                      autoComplete="off"
+                      value={emergencyContactApellidos}
+                      onChange={(e) => setEmergencyContactApellidos(onlyLetters(e.target.value))}
+                      placeholder="Ej. Pérez"
+                      disabled={emergencyContactLocked}
+                      className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-charcoal-900 outline-none transition-colors placeholder:text-slate-400 focus:border-toast-400 focus:bg-white focus:ring-2 focus:ring-toast-500/20 disabled:cursor-not-allowed disabled:opacity-60"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="ec-telefono" className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">Teléfono</label>
+                    <input
+                      id="ec-telefono"
+                      name="ec-telefono"
+                      autoComplete="off"
+                      value={emergencyContactTelefono}
+                      onChange={(e) => setEmergencyContactTelefono(onlyDigits(e.target.value, 10))}
+                      placeholder="Ej. 3132220587"
+                      inputMode="numeric"
+                      maxLength={10}
+                      disabled={emergencyContactLocked}
+                      className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-charcoal-900 outline-none transition-colors placeholder:text-slate-400 focus:border-toast-400 focus:bg-white focus:ring-2 focus:ring-toast-500/20 disabled:cursor-not-allowed disabled:opacity-60"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="ec-parentesco" className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">Parentesco</label>
+                    <select
+                      id="ec-parentesco"
+                      name="ec-parentesco"
+                      value={emergencyContactParentesco}
+                      onChange={(e) => setEmergencyContactParentesco(e.target.value)}
+                      disabled={emergencyContactLocked}
+                      className="w-full appearance-none rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-charcoal-900 outline-none transition-colors focus:border-toast-400 focus:bg-white focus:ring-2 focus:ring-toast-500/20 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      <option value="">Selecciona</option>
+                      {PARENTESCO_OPTIONS.map((p) => <option key={p} value={p}>{p}</option>)}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="mt-6 border-t border-slate-100 pt-5">
+                  <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-charcoal-900">
+                    <input
+                      type="checkbox"
+                      checked={requiereRepresentanteLegal}
+                      onChange={(e) => setRequiereRepresentanteLegal(e.target.checked)}
+                      disabled={emergencyContactLocked}
+                    />
+                    El paciente requiere representante legal (ej. menor de edad)
+                  </label>
+
+                  {requiereRepresentanteLegal && (
+                    <div className="mt-4 space-y-4 rounded-lg bg-slate-50 p-4">
+                      <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-500">
+                        <input
+                          type="checkbox"
+                          checked={legalRepSameAsEmergency}
+                          onChange={(e) => setLegalRepSameAsEmergency(e.target.checked)}
+                          disabled={emergencyContactLocked}
+                        />
+                        Es la misma persona del contacto de emergencia
+                      </label>
+
+                      {!legalRepSameAsEmergency && (
+                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                          <div>
+                            <label htmlFor="lr-nombres" className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">Nombres</label>
+                            <input
+                              id="lr-nombres"
+                              name="lr-nombres"
+                              autoComplete="off"
+                              value={legalRep1Nombres}
+                              onChange={(e) => setLegalRep1Nombres(onlyLetters(e.target.value))}
+                              placeholder="Ej. Carlos"
+                              disabled={emergencyContactLocked}
+                              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-charcoal-900 outline-none transition-colors placeholder:text-slate-400 focus:border-toast-400 focus:ring-2 focus:ring-toast-500/20 disabled:cursor-not-allowed disabled:opacity-60"
+                            />
+                          </div>
+                          <div>
+                            <label htmlFor="lr-apellidos" className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">Apellidos</label>
+                            <input
+                              id="lr-apellidos"
+                              name="lr-apellidos"
+                              autoComplete="off"
+                              value={legalRep1Apellidos}
+                              onChange={(e) => setLegalRep1Apellidos(onlyLetters(e.target.value))}
+                              placeholder="Ej. Gómez"
+                              disabled={emergencyContactLocked}
+                              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-charcoal-900 outline-none transition-colors placeholder:text-slate-400 focus:border-toast-400 focus:ring-2 focus:ring-toast-500/20 disabled:cursor-not-allowed disabled:opacity-60"
+                            />
+                          </div>
+                          <div>
+                            <label htmlFor="lr-telefono" className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">Teléfono</label>
+                            <input
+                              id="lr-telefono"
+                              name="lr-telefono"
+                              autoComplete="off"
+                              value={legalRep1Telefono}
+                              onChange={(e) => setLegalRep1Telefono(onlyDigits(e.target.value, 10))}
+                              placeholder="Ej. 3132220587"
+                              inputMode="numeric"
+                              maxLength={10}
+                              disabled={emergencyContactLocked}
+                              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-charcoal-900 outline-none transition-colors placeholder:text-slate-400 focus:border-toast-400 focus:ring-2 focus:ring-toast-500/20 disabled:cursor-not-allowed disabled:opacity-60"
+                            />
+                          </div>
+                          <div>
+                            <label htmlFor="lr-parentesco" className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">Parentesco</label>
+                            <select
+                              id="lr-parentesco"
+                              name="lr-parentesco"
+                              value={legalRep1Parentesco}
+                              onChange={(e) => setLegalRep1Parentesco(e.target.value)}
+                              disabled={emergencyContactLocked}
+                              className="w-full appearance-none rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-charcoal-900 outline-none transition-colors focus:border-toast-400 focus:ring-2 focus:ring-toast-500/20 disabled:cursor-not-allowed disabled:opacity-60"
+                            >
+                              <option value="">Selecciona</option>
+                              {PARENTESCO_OPTIONS.map((p) => <option key={p} value={p}>{p}</option>)}
+                            </select>
+                          </div>
+                        </div>
+                      )}
+
+                      <div>
+                        <label htmlFor="lr-correo" className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">Correo del representante legal (opcional)</label>
+                        <input
+                          id="lr-correo"
+                          name="lr-correo"
+                          type="email"
+                          autoComplete="off"
+                          value={legalRep1Correo}
+                          onChange={(e) => setLegalRep1Correo(e.target.value)}
+                          placeholder="carlos@correo.com"
+                          disabled={emergencyContactLocked}
+                          className="w-full max-w-sm rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-charcoal-900 outline-none transition-colors placeholder:text-slate-400 focus:border-toast-400 focus:ring-2 focus:ring-toast-500/20 disabled:cursor-not-allowed disabled:opacity-60"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
               </div>
             )}
 
@@ -1950,188 +2189,6 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
               </div>
             )}
 
-            {/* ── Pestaña: Contacto de emergencia ──────────────────────────── */}
-            {activeTab === 'emergencia' && (
-              <div>
-                <div className="mb-3 flex items-center gap-2">
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                    {isEditMode ? 'Contacto de emergencia' : 'Contacto de emergencia (opcional)'}
-                  </p>
-                  {isEditMode && loadingEmergencyContact && (
-                    <Loader2 className="h-3 w-3 animate-spin text-slate-400" />
-                  )}
-                  {isEditMode && emergencyContactLocked && (
-                    <span className="inline-flex items-center rounded-full bg-slate-100 px-1.5 py-px text-[9px] font-bold uppercase tracking-wide text-slate-500">
-                      Bloqueado
-                    </span>
-                  )}
-                </div>
-                {isEditMode && emergencyContactLocked && (
-                  <p className="mb-3 text-xs text-slate-400">
-                    La Valoración Individual de este paciente ya fue firmada — el contacto de emergencia no se puede editar aquí. Corrígelo desde una nueva valoración.
-                  </p>
-                )}
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <div>
-                    <label htmlFor="ec-nombres" className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">Nombres</label>
-                    <input
-                      id="ec-nombres"
-                      name="ec-nombres"
-                      autoComplete="off"
-                      value={emergencyContactNombres}
-                      onChange={(e) => setEmergencyContactNombres(onlyLetters(e.target.value))}
-                      placeholder="Ej. María"
-                      disabled={emergencyContactLocked}
-                      className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-charcoal-900 outline-none transition-colors placeholder:text-slate-400 focus:border-toast-400 focus:bg-white focus:ring-2 focus:ring-toast-500/20 disabled:cursor-not-allowed disabled:opacity-60"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="ec-apellidos" className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">Apellidos</label>
-                    <input
-                      id="ec-apellidos"
-                      name="ec-apellidos"
-                      autoComplete="off"
-                      value={emergencyContactApellidos}
-                      onChange={(e) => setEmergencyContactApellidos(onlyLetters(e.target.value))}
-                      placeholder="Ej. Pérez"
-                      disabled={emergencyContactLocked}
-                      className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-charcoal-900 outline-none transition-colors placeholder:text-slate-400 focus:border-toast-400 focus:bg-white focus:ring-2 focus:ring-toast-500/20 disabled:cursor-not-allowed disabled:opacity-60"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="ec-telefono" className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">Teléfono</label>
-                    <input
-                      id="ec-telefono"
-                      name="ec-telefono"
-                      autoComplete="off"
-                      value={emergencyContactTelefono}
-                      onChange={(e) => setEmergencyContactTelefono(onlyDigits(e.target.value, 10))}
-                      placeholder="Ej. 3132220587"
-                      inputMode="numeric"
-                      maxLength={10}
-                      disabled={emergencyContactLocked}
-                      className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-charcoal-900 outline-none transition-colors placeholder:text-slate-400 focus:border-toast-400 focus:bg-white focus:ring-2 focus:ring-toast-500/20 disabled:cursor-not-allowed disabled:opacity-60"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="ec-parentesco" className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">Parentesco</label>
-                    <select
-                      id="ec-parentesco"
-                      name="ec-parentesco"
-                      value={emergencyContactParentesco}
-                      onChange={(e) => setEmergencyContactParentesco(e.target.value)}
-                      disabled={emergencyContactLocked}
-                      className="w-full appearance-none rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-charcoal-900 outline-none transition-colors focus:border-toast-400 focus:bg-white focus:ring-2 focus:ring-toast-500/20 disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      <option value="">Selecciona</option>
-                      {PARENTESCO_OPTIONS.map((p) => <option key={p} value={p}>{p}</option>)}
-                    </select>
-                  </div>
-                </div>
-
-                <div className="mt-6 border-t border-slate-100 pt-5">
-                  <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-charcoal-900">
-                    <input
-                      type="checkbox"
-                      checked={requiereRepresentanteLegal}
-                      onChange={(e) => setRequiereRepresentanteLegal(e.target.checked)}
-                      disabled={emergencyContactLocked}
-                    />
-                    El paciente requiere representante legal (ej. menor de edad)
-                  </label>
-
-                  {requiereRepresentanteLegal && (
-                    <div className="mt-4 space-y-4 rounded-lg bg-slate-50 p-4">
-                      <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-500">
-                        <input
-                          type="checkbox"
-                          checked={legalRepSameAsEmergency}
-                          onChange={(e) => setLegalRepSameAsEmergency(e.target.checked)}
-                          disabled={emergencyContactLocked}
-                        />
-                        Es la misma persona del contacto de emergencia
-                      </label>
-
-                      {!legalRepSameAsEmergency && (
-                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                          <div>
-                            <label htmlFor="lr-nombres" className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">Nombres</label>
-                            <input
-                              id="lr-nombres"
-                              name="lr-nombres"
-                              autoComplete="off"
-                              value={legalRep1Nombres}
-                              onChange={(e) => setLegalRep1Nombres(onlyLetters(e.target.value))}
-                              placeholder="Ej. Carlos"
-                              disabled={emergencyContactLocked}
-                              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-charcoal-900 outline-none transition-colors placeholder:text-slate-400 focus:border-toast-400 focus:ring-2 focus:ring-toast-500/20 disabled:cursor-not-allowed disabled:opacity-60"
-                            />
-                          </div>
-                          <div>
-                            <label htmlFor="lr-apellidos" className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">Apellidos</label>
-                            <input
-                              id="lr-apellidos"
-                              name="lr-apellidos"
-                              autoComplete="off"
-                              value={legalRep1Apellidos}
-                              onChange={(e) => setLegalRep1Apellidos(onlyLetters(e.target.value))}
-                              placeholder="Ej. Gómez"
-                              disabled={emergencyContactLocked}
-                              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-charcoal-900 outline-none transition-colors placeholder:text-slate-400 focus:border-toast-400 focus:ring-2 focus:ring-toast-500/20 disabled:cursor-not-allowed disabled:opacity-60"
-                            />
-                          </div>
-                          <div>
-                            <label htmlFor="lr-telefono" className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">Teléfono</label>
-                            <input
-                              id="lr-telefono"
-                              name="lr-telefono"
-                              autoComplete="off"
-                              value={legalRep1Telefono}
-                              onChange={(e) => setLegalRep1Telefono(onlyDigits(e.target.value, 10))}
-                              placeholder="Ej. 3132220587"
-                              inputMode="numeric"
-                              maxLength={10}
-                              disabled={emergencyContactLocked}
-                              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-charcoal-900 outline-none transition-colors placeholder:text-slate-400 focus:border-toast-400 focus:ring-2 focus:ring-toast-500/20 disabled:cursor-not-allowed disabled:opacity-60"
-                            />
-                          </div>
-                          <div>
-                            <label htmlFor="lr-parentesco" className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">Parentesco</label>
-                            <select
-                              id="lr-parentesco"
-                              name="lr-parentesco"
-                              value={legalRep1Parentesco}
-                              onChange={(e) => setLegalRep1Parentesco(e.target.value)}
-                              disabled={emergencyContactLocked}
-                              className="w-full appearance-none rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-charcoal-900 outline-none transition-colors focus:border-toast-400 focus:ring-2 focus:ring-toast-500/20 disabled:cursor-not-allowed disabled:opacity-60"
-                            >
-                              <option value="">Selecciona</option>
-                              {PARENTESCO_OPTIONS.map((p) => <option key={p} value={p}>{p}</option>)}
-                            </select>
-                          </div>
-                        </div>
-                      )}
-
-                      <div>
-                        <label htmlFor="lr-correo" className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">Correo del representante legal (opcional)</label>
-                        <input
-                          id="lr-correo"
-                          name="lr-correo"
-                          type="email"
-                          autoComplete="off"
-                          value={legalRep1Correo}
-                          onChange={(e) => setLegalRep1Correo(e.target.value)}
-                          placeholder="carlos@correo.com"
-                          disabled={emergencyContactLocked}
-                          className="w-full max-w-sm rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-charcoal-900 outline-none transition-colors placeholder:text-slate-400 focus:border-toast-400 focus:ring-2 focus:ring-toast-500/20 disabled:cursor-not-allowed disabled:opacity-60"
-                        />
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
             {duplicatePatient && (
               <div className="mt-5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-800">
                 <p className="font-semibold">
@@ -2159,6 +2216,8 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
             {error && (
               <p className="mt-5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700">{error}</p>
             )}
+              </div>
+            </div>
           </div>
 
           <div className="flex shrink-0 items-center justify-between gap-3 border-t border-slate-100 px-6 py-4">
@@ -2174,6 +2233,15 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
               >
                 Cancelar
               </button>
+              {!isLastTab && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab(TABS[activeTabIndex + 1].key)}
+                  className="rounded-lg border border-slate-200 px-4 py-2.5 text-sm font-semibold text-charcoal-900 transition-colors hover:border-toast-300 hover:bg-toast-50 cursor-pointer"
+                >
+                  Siguiente sección →
+                </button>
+              )}
               <button
                 type="submit"
                 disabled={submitting}
