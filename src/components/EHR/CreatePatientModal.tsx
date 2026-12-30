@@ -463,6 +463,14 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
   const [fechaFinalizacion, setFechaFinalizacion] = useState('');
   const [sessionStats, setSessionStats] = useState<SessionStats | null>(null);
   const [loadingSessionStats, setLoadingSessionStats] = useState(false);
+  // Lote de sesiones vigente (decisión 2026-12-30) — se usa para advertir
+  // antes de cambiar el convenio de un paciente ya creado: cambiar companyId
+  // desde este modal NO cierra ni traslada el lote abierto (solo
+  // applySessionAuthorization lo hace, al autorizar sesiones nuevas), así
+  // que el paciente puede quedar con un convenio visible distinto al que de
+  // verdad tiene sesiones pendientes — ver confirmCompanyChangeValue.
+  const [activeAuthorization, setActiveAuthorization] = useState<{ companyId: string; companyName: string; sessionsAuthorized: number | null; sessionsRemaining: number | null } | null>(null);
+  const [confirmCompanyChangeValue, setConfirmCompanyChangeValue] = useState<string | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -602,13 +610,14 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
   useEffect(() => {
     if (!isOpen || !patient) {
       setSessionStats(null);
+      setActiveAuthorization(null);
       return;
     }
     setLoadingSessionStats(true);
     apiFetch(`/api/patients/${patient.id}/schedule-summary`)
       .then(res => res.ok ? res.json() : null)
       .then(data => {
-        if (!data) { setSessionStats(null); return; }
+        if (!data) { setSessionStats(null); setActiveAuthorization(null); return; }
         const appointments: { status: string }[] = Array.isArray(data.appointments) ? data.appointments : [];
         setSessionStats({
           aprobadas: data.activeAuthorization?.sessionsAuthorized ?? null,
@@ -617,8 +626,14 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
           canceladas: appointments.filter(a => a.status === 'Cancelada').length,
           pendientes: appointments.filter(a => a.status === 'Pendiente' || a.status === 'Confirmada').length,
         });
+        setActiveAuthorization(data.activeAuthorization ? {
+          companyId: data.activeAuthorization.companyId,
+          companyName: data.activeAuthorization.companyName,
+          sessionsAuthorized: data.activeAuthorization.sessionsAuthorized,
+          sessionsRemaining: data.sessionsRemaining ?? null,
+        } : null);
       })
-      .catch(() => setSessionStats(null))
+      .catch(() => { setSessionStats(null); setActiveAuthorization(null); })
       .finally(() => setLoadingSessionStats(false));
   }, [isOpen, patient]);
 
@@ -732,6 +747,8 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
     setFechaAgendamiento('');
     setFechaFinalizacion('');
     setSessionStats(null);
+    setActiveAuthorization(null);
+    setConfirmCompanyChangeValue(null);
     setError(null);
     setDuplicatePatient(null);
     setInitialSessionsLibres(false);
@@ -749,6 +766,22 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
     setVerifyingInitialCode(false);
     setInitialSessionsError(null);
     setInitialSessionsSuccessMsg(null);
+  }
+
+  // Punto de entrada del selector de convenio: si el paciente ya existe y
+  // tiene un lote de sesiones vigente, pide confirmación explícita antes de
+  // aplicar el cambio al formulario — editar companyId no cierra ni traslada
+  // ese lote (ver comentario de activeAuthorization), así que el usuario
+  // debe saberlo antes de guardar, no después de perder el remanente sin
+  // aviso. Si no hay lote vigente, o el valor no cambia realmente, no hay
+  // nada que explicar y se aplica directo.
+  function requestCompanyChange(newCompanyId: string) {
+    if (isEditMode && activeAuthorization && newCompanyId !== companyId) {
+      setConfirmCompanyChangeValue(newCompanyId);
+      return;
+    }
+    setCompanyId(newCompanyId);
+    setAgreementType('');
   }
 
   function handleClose() {
@@ -1937,7 +1970,7 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
                   ) : (
                     <select
                       value={companyId}
-                      onChange={(e) => { setCompanyId(e.target.value); setAgreementType(''); }}
+                      onChange={(e) => requestCompanyChange(e.target.value)}
                       disabled={loadingCompanies}
                       className={SELECT_CLASS}
                     >
@@ -2338,6 +2371,49 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
           </div>
         </form>
       </div>
+      {confirmCompanyChangeValue !== null && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/40 p-4" onClick={() => setConfirmCompanyChangeValue(null)}>
+          <div role="dialog" aria-modal="true" aria-labelledby="confirm-company-title" onClick={(e) => e.stopPropagation()} className="w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-xl">
+            <div className="flex items-start gap-3 border-b border-slate-100 px-6 py-5">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-amber-50 text-amber-600"><Info className="h-4.5 w-4.5" /></span>
+              <div>
+                <h3 id="confirm-company-title" className="text-base font-bold text-charcoal-900">¿Cambiar el convenio de este paciente?</h3>
+                <p className="mt-0.5 text-sm text-slate-500">
+                  {companies.find((c) => c.id === companyId)?.name || 'Sin convenio'} → {companies.find((c) => c.id === confirmCompanyChangeValue)?.name || '—'}
+                </p>
+              </div>
+            </div>
+            <div className="space-y-3 px-6 py-5 text-sm leading-relaxed text-slate-600">
+              <p>
+                Cambiar el convenio aquí <strong className="text-charcoal-900">no</strong> cierra ni traslada el lote
+                de sesiones vigente — solo actualiza el convenio visible de la ficha.
+              </p>
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3">
+                <p className="text-xs font-semibold text-slate-600">Lote vigente con {activeAuthorization?.companyName || 'el convenio actual'}</p>
+                <p className="mt-0.5 font-bold text-amber-700">
+                  {activeAuthorization?.sessionsAuthorized === null ? 'Sesiones libres' : `${activeAuthorization?.sessionsRemaining ?? 0} sesiones disponibles`}
+                </p>
+              </div>
+              <p>
+                Ese lote seguirá abierto con {activeAuthorization?.companyName || 'el convenio actual'} hasta que alguien
+                autorice sesiones nuevas — en ese momento se <strong className="text-charcoal-900">cerrará</strong> y se
+                abrirá uno nuevo con el convenio que quede guardado. Las sesiones sin usar del lote cerrado{' '}
+                <strong className="text-charcoal-900">no pasan</strong> al nuevo.
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2 border-t border-slate-100 px-6 py-4">
+              <button type="button" onClick={() => setConfirmCompanyChangeValue(null)} className="rounded-lg px-4 py-2 text-sm font-semibold text-slate-600 transition-colors hover:bg-slate-50 cursor-pointer">Cancelar</button>
+              <button
+                type="button"
+                onClick={() => { setCompanyId(confirmCompanyChangeValue); setAgreementType(''); setConfirmCompanyChangeValue(null); }}
+                className="rounded-lg bg-charcoal-900 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-charcoal-800 cursor-pointer"
+              >
+                Entendido, continuar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
