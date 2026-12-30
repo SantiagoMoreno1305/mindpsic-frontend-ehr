@@ -290,6 +290,12 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
   // puede ELEGIR entre convenios existentes, no crear uno — esos registros
   // tienen implicaciones de facturación/tarifas que no son suyas para decidir.
   const canCreateCompany = userRole === 'CEO' || userRole === 'DIRECTIVO' || userRole === 'OPERATIVO';
+  // Corregir el número de historia de un paciente YA creado (decisión
+  // 2026-12-30) — mismo gate de rol que crear un convenio: es un
+  // identificador clínico oficial que ya puede estar referenciado en
+  // documentos/reportes, así que no cualquiera que edite la ficha debería
+  // poder tocarlo. El backend valida esto también (ver updatePatient).
+  const canCorrectRecordNumber = canCreateCompany;
 
   // ── Datos personales ──
   const [firstName, setFirstName] = useState('');
@@ -374,13 +380,17 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
   const [specialtyId, setSpecialtyId] = useState('');
   const [specialties, setSpecialties] = useState<SpecialtyOption[]>([]);
   const [relacion, setRelacion] = useState('');
-  // Consecutivo manual del n.º de historia (decisión 2026-12-30) — solo al
-  // crear: mientras se pone al día el historial de papel, quien da de alta
-  // puede escribir el consecutivo de la historia física en vez del
-  // automático. Vacío = sigue el automático de siempre (ver handleSubmit).
+  // Consecutivo manual del n.º de historia (decisión 2026-12-30) — al crear:
+  // mientras se pone al día el historial de papel, quien da de alta puede
+  // escribir el consecutivo de la historia física en vez del automático.
+  // Vacío = sigue el automático de siempre (ver handleSubmit). Al editar un
+  // paciente ya existente, este mismo campo sirve para CORREGIRLO — oculto
+  // detrás de "correctingRecordNumber" (ver canCorrectRecordNumber) para no
+  // arriesgar un cambio accidental en cada guardado normal de la ficha.
   const [recordSequence, setRecordSequence] = useState('');
   const [recordNumberPreview, setRecordNumberPreview] = useState<{ seq: number; initials: string; shortCode: string; suffix: string } | null>(null);
   const [loadingRecordNumberPreview, setLoadingRecordNumberPreview] = useState(false);
+  const [correctingRecordNumber, setCorrectingRecordNumber] = useState(false);
   // Convenio+relación se mantienen tal cual (companyId/agreementType/relacion
   // sin tocar) pero este episodio llega por Consulta Externa en vez del
   // canal corporativo habitual — mantiene el costo que ya se le venía
@@ -487,14 +497,15 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
     fetchAgreementTypes(companyId);
   }, [isOpen, companyId, fetchAgreementTypes]);
 
-  // Sugerido del n.º de historia (decisión 2026-12-30) — solo al crear: en
-  // edición el número ya quedó fijado y no se vuelve a tocar. Se recalcula al
-  // cambiar convenio, nombre/apellido (definen las iniciales), Consulta
-  // Externa (el sufijo " (CE)") o relación (puede cambiar el código del
-  // convenio, ver resolveRecordShortCode), para que el consecutivo sugerido
-  // siempre corresponda a lo que se guardaría si se deja el campo vacío.
+  // Sugerido del n.º de historia (decisión 2026-12-30) — al crear, siempre
+  // activo. Al editar, solo mientras se tiene abierto el corrector del número
+  // (ver canCorrectRecordNumber/correctingRecordNumber) — un paciente ya
+  // creado no necesita este cálculo en el resto de la edición normal. Se
+  // recalcula al cambiar convenio, nombre/apellido (definen las iniciales),
+  // Consulta Externa (el sufijo " (CE)") o relación (puede cambiar el código
+  // del convenio, ver resolveRecordShortCode).
   useEffect(() => {
-    if (!isOpen || isEditMode || !companyId) { setRecordNumberPreview(null); return; }
+    if (!isOpen || !companyId || (isEditMode && !correctingRecordNumber)) { setRecordNumberPreview(null); return; }
     setLoadingRecordNumberPreview(true);
     const timer = setTimeout(() => {
       const params = new URLSearchParams({ companyId, firstName, lastName, isConsultaExterna: String(isConsultaExterna) });
@@ -506,7 +517,7 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
         .finally(() => setLoadingRecordNumberPreview(false));
     }, 400);
     return () => clearTimeout(timer);
-  }, [isOpen, isEditMode, companyId, firstName, lastName, isConsultaExterna, relacion]);
+  }, [isOpen, isEditMode, correctingRecordNumber, companyId, firstName, lastName, isConsultaExterna, relacion]);
 
   // Catálogo de "Relación" — por TENANT, se carga una sola vez al abrir
   // (no depende de companyId, a diferencia de agreementType).
@@ -577,6 +588,11 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
     setFechaFinalizacion(patient.fechaFinalizacion ? patient.fechaFinalizacion.slice(0, 10) : '');
     setError(null);
     setDuplicatePatient(null);
+    // El corrector del número de historia arranca siempre cerrado — evita
+    // mostrar por accidente el consecutivo de un paciente distinto al
+    // reutilizar este mismo modal para abrir a otro.
+    setCorrectingRecordNumber(false);
+    setRecordSequence('');
   }, [isOpen, patient]);
 
   // Seguimiento de sesiones — solo en modo edición (un paciente nuevo no
@@ -707,6 +723,7 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
     setRelacion('');
     setRecordSequence('');
     setRecordNumberPreview(null);
+    setCorrectingRecordNumber(false);
     setIsCreatingRelationType(false);
     setNewRelationTypeName('');
     setRelationTypeCreateError(null);
@@ -904,6 +921,10 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
             relacion: relacion || null,
             tipoAtencion: tipoAtencion || null,
             isConsultaExterna,
+            // Corrección del número de historia (decisión 2026-12-30) — solo
+            // se manda si se abrió el corrector Y se escribió algo; si no, el
+            // backend no toca el recordNumber ya asignado.
+            recordSequence: (correctingRecordNumber && recordSequence.trim()) ? recordSequence.trim() : undefined,
             fechaSolicitud: fechaSolicitud || null,
             fechaAgendamiento: fechaAgendamiento || null,
             fechaFinalizacion: fechaFinalizacion || null,
@@ -911,6 +932,13 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
         });
         if (!res.ok) {
           const errBody = await res.json().catch(() => ({}));
+          // El consecutivo corregido a mano ya está en uso bajo este convenio
+          // — se vuelve a la pestaña donde está el corrector para que se vea
+          // el error junto al número que lo causó.
+          if (errBody.code === 'DUPLICATE_RECORD_NUMBER') {
+            setActiveTab('convenio');
+            throw new Error(errBody.error);
+          }
           throw new Error(errBody.error || `HTTP ${res.status}`);
         }
         const updated = await res.json();
@@ -2096,6 +2124,57 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
                         ? `Déjalo vacío para asignar el siguiente automático (${loadingRecordNumberPreview ? '…' : recordNumberPreview ? String(recordNumberPreview.seq).padStart(2, '0') : '--'}), o escribe el consecutivo de la historia física mientras se pone al día el archivo.`
                         : 'Elige primero un convenio para ver el número sugerido.'}
                     </p>
+                  </div>
+                )}
+                {isEditMode && canCorrectRecordNumber && (
+                  <div className="sm:col-span-2">
+                    <FieldLabel>Número de historia clínica</FieldLabel>
+                    {!correctingRecordNumber ? (
+                      <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
+                        <span className="font-mono text-sm font-semibold text-charcoal-900">{patient?.recordNumber || '—'}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const m = /-(\d+)-/.exec(patient?.recordNumber || '');
+                            setRecordSequence(m ? String(Number(m[1])) : '');
+                            setCorrectingRecordNumber(true);
+                          }}
+                          className="shrink-0 text-xs font-semibold text-toast-500 hover:underline cursor-pointer"
+                        >
+                          Corregir
+                        </button>
+                      </div>
+                    ) : (
+                      <div>
+                        <div className="flex items-center gap-1.5 rounded-lg border border-toast-200 bg-toast-50 px-3 py-2.5">
+                          <span className="shrink-0 font-mono text-sm font-semibold text-slate-500">
+                            {recordNumberPreview?.initials || '--'}-
+                          </span>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            autoFocus
+                            value={recordSequence}
+                            onChange={(e) => setRecordSequence(onlyDigits(e.target.value, 6))}
+                            placeholder={loadingRecordNumberPreview ? '…' : '--'}
+                            className="w-16 shrink-0 border-0 bg-transparent p-0 text-center font-mono text-sm font-semibold text-charcoal-900 outline-none placeholder:text-slate-300"
+                          />
+                          <span className="shrink-0 font-mono text-sm font-semibold text-slate-500">
+                            -{recordNumberPreview?.shortCode || '--'}{recordNumberPreview?.suffix || ''}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => { setCorrectingRecordNumber(false); setRecordSequence(''); }}
+                            className="ml-auto shrink-0 text-xs font-semibold text-slate-400 transition-colors hover:text-slate-600 cursor-pointer"
+                          >
+                            Deshacer
+                          </button>
+                        </div>
+                        <p className="mt-1.5 text-[11px] text-slate-400">
+                          Esto corrige directamente la historia clínica ya registrada — úsalo solo para arreglar un error de digitación, no para renumerar por rutina.
+                        </p>
+                      </div>
+                    )}
                   </div>
                 )}
                 <div className="sm:col-span-2">
