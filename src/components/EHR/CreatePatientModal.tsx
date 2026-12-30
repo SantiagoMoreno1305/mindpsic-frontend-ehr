@@ -1342,7 +1342,12 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
       className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4 backdrop-blur-xs sm:p-6"
       onClick={(e) => { if (e.target === e.currentTarget && !submitting) handleClose(); }}
     >
-      <div className="relative my-auto flex max-h-[92vh] w-full max-w-4xl flex-col rounded-2xl border border-slate-200 bg-white shadow-xl">
+      {/* Alto fijo (no max-height) — decisión 2026-12-30: con solo un tope
+          máximo, el modal se encogía o crecía según cuánto contenido tuviera
+          CADA sección, y saltaba de tamaño al cambiar entre pestañas. Con
+          alto fijo, el que cambia es el scroll interno de la columna de
+          contenido, no el modal entero. */}
+      <div className="relative my-auto flex h-[min(92vh,46rem)] w-full max-w-4xl flex-col rounded-2xl border border-slate-200 bg-white shadow-xl">
         <div className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-100 px-6 py-4">
           <div>
             <h2 className="text-lg font-bold tracking-tight text-charcoal-900">
