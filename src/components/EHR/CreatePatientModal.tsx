@@ -371,6 +371,13 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
   const [specialtyId, setSpecialtyId] = useState('');
   const [specialties, setSpecialties] = useState<SpecialtyOption[]>([]);
   const [relacion, setRelacion] = useState('');
+  // Consecutivo manual del n.º de historia (decisión 2026-12-30) — solo al
+  // crear: mientras se pone al día el historial de papel, quien da de alta
+  // puede escribir el consecutivo de la historia física en vez del
+  // automático. Vacío = sigue el automático de siempre (ver handleSubmit).
+  const [recordSequence, setRecordSequence] = useState('');
+  const [recordNumberPreview, setRecordNumberPreview] = useState<{ seq: number; initials: string; shortCode: string; suffix: string } | null>(null);
+  const [loadingRecordNumberPreview, setLoadingRecordNumberPreview] = useState(false);
   // Convenio+relación se mantienen tal cual (companyId/agreementType/relacion
   // sin tocar) pero este episodio llega por Consulta Externa en vez del
   // canal corporativo habitual — mantiene el costo que ya se le venía
@@ -476,6 +483,27 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
     if (!isOpen) { setAgreementTypes([]); return; }
     fetchAgreementTypes(companyId);
   }, [isOpen, companyId, fetchAgreementTypes]);
+
+  // Sugerido del n.º de historia (decisión 2026-12-30) — solo al crear: en
+  // edición el número ya quedó fijado y no se vuelve a tocar. Se recalcula al
+  // cambiar convenio, nombre/apellido (definen las iniciales), Consulta
+  // Externa (el sufijo " (CE)") o relación (puede cambiar el código del
+  // convenio, ver resolveRecordShortCode), para que el consecutivo sugerido
+  // siempre corresponda a lo que se guardaría si se deja el campo vacío.
+  useEffect(() => {
+    if (!isOpen || isEditMode || !companyId) { setRecordNumberPreview(null); return; }
+    setLoadingRecordNumberPreview(true);
+    const timer = setTimeout(() => {
+      const params = new URLSearchParams({ companyId, firstName, lastName, isConsultaExterna: String(isConsultaExterna) });
+      if (relacion) params.set('relacion', relacion);
+      apiFetch(`/api/patients/record-number/preview?${params.toString()}`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => setRecordNumberPreview(data))
+        .catch(() => setRecordNumberPreview(null))
+        .finally(() => setLoadingRecordNumberPreview(false));
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [isOpen, isEditMode, companyId, firstName, lastName, isConsultaExterna, relacion]);
 
   // Catálogo de "Relación" — por TENANT, se carga una sola vez al abrir
   // (no depende de companyId, a diferencia de agreementType).
@@ -674,6 +702,8 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
     setAgreementTypeCreateError(null);
     setSpecialtyId('');
     setRelacion('');
+    setRecordSequence('');
+    setRecordNumberPreview(null);
     setIsCreatingRelationType(false);
     setNewRelationTypeName('');
     setRelationTypeCreateError(null);
@@ -952,6 +982,9 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
           relacion: relacion || undefined,
           tipoAtencion: tipoAtencion || undefined,
           isConsultaExterna,
+          // Consecutivo manual del n.º de historia (decisión 2026-12-30) —
+          // vacío = sigue el automático de siempre, ver record-number-preview.
+          recordSequence: recordSequence.trim() || undefined,
           fechaSolicitud: fechaSolicitud || undefined,
           fechaAgendamiento: fechaAgendamiento || undefined,
           fechaFinalizacion: fechaFinalizacion || undefined,
@@ -965,6 +998,14 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
         // original. En vez de un error genérico, se ofrece reactivarlo.
         if (errBody.code === 'DUPLICATE_DOCUMENT' && errBody.existingPatient) {
           setDuplicatePatient(errBody.existingPatient);
+          return;
+        }
+        // El consecutivo manual escrito a mano ya está en uso bajo este
+        // convenio — se vuelve a la pestaña donde está el campo para que se
+        // vea el error junto al número que lo causó.
+        if (errBody.code === 'DUPLICATE_RECORD_NUMBER') {
+          setActiveTab('convenio');
+          setError(errBody.error);
           return;
         }
         throw new Error(errBody.error || `HTTP ${res.status}`);
@@ -1791,6 +1832,33 @@ export default function CreatePatientModal({ isOpen, onClose, patient, onCreated
                     </span>
                   </label>
                 </div>
+                {!isEditMode && (
+                  <div className="sm:col-span-2">
+                    <FieldLabel>Número de historia clínica</FieldLabel>
+                    <div className={`flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 ${!companyId ? 'opacity-60' : ''}`}>
+                      <span className="shrink-0 font-mono text-sm font-semibold text-slate-500">
+                        {recordNumberPreview?.initials || '--'}-
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        disabled={!companyId}
+                        value={recordSequence}
+                        onChange={(e) => setRecordSequence(onlyDigits(e.target.value, 6))}
+                        placeholder={loadingRecordNumberPreview ? '…' : recordNumberPreview ? String(recordNumberPreview.seq).padStart(2, '0') : '--'}
+                        className="w-16 shrink-0 border-0 bg-transparent p-0 text-center font-mono text-sm font-semibold text-charcoal-900 outline-none placeholder:text-slate-300 disabled:cursor-not-allowed"
+                      />
+                      <span className="shrink-0 font-mono text-sm font-semibold text-slate-500">
+                        -{recordNumberPreview?.shortCode || '--'}{recordNumberPreview?.suffix || ''}
+                      </span>
+                    </div>
+                    <p className="mt-1.5 text-[11px] text-slate-400">
+                      {companyId
+                        ? `Déjalo vacío para asignar el siguiente automático (${loadingRecordNumberPreview ? '…' : recordNumberPreview ? String(recordNumberPreview.seq).padStart(2, '0') : '--'}), o escribe el consecutivo de la historia física mientras se pone al día el archivo.`
+                        : 'Elige primero un convenio para ver el número sugerido.'}
+                    </p>
+                  </div>
+                )}
                 <div className="sm:col-span-2">
                   <FieldLabel>Psicólogo asignado</FieldLabel>
                   <select
