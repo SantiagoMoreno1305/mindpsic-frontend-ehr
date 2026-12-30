@@ -36,6 +36,7 @@ interface PatientChart {
   phone?: string | null;
   birthDate?: string | null;
   gender?: string | null;
+  trato?: 'EL' | 'ELLA' | 'ELLE' | 'SIN_GENERO' | null;
   recordNumber?: string | null;
   status: string;
   riskLevel: string;
@@ -449,6 +450,9 @@ export default function ClinicalPatientChart({ patientId, onBack }: { patientId:
                 {patient.recordNumber ? `${patient.recordNumber} · ` : ''}
                 {patient.documentId}
                 {age !== null ? ` · ${age} años` : ''}
+              </p>
+              <p className="mt-1 text-xs font-medium text-slate-500" title="Úsalo al dirigirte al paciente">
+                Trato: {patient.trato ? ({ EL: 'él', ELLA: 'ella', ELLE: 'elle', SIN_GENERO: 'sin género' } as const)[patient.trato] : 'Sin indicar'}
               </p>
             </div>
           </div>
